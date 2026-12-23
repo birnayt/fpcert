@@ -14,7 +14,7 @@ The harness extracts the complete decorated `_silu_mul_quant_sorted_kernel` defi
 | BF16 gate and up 2e19, rounded to BF16 | `0xfe`, scale +∞ | `0x78`, scale 2¹²⁰ | 127 → 0 |
 | Real NaN in up, both dtypes | `0xfe` (−448) | `0x7f` (NaN) | 0 → 0 |
 
-**The BF16 outlier still reconstructs to +∞.** E4M3FN `0x78` represents 256. At scale 2¹²⁰ the exact product 2¹²⁸ exceeds FP32 range. The 127 ordinary neighbors quantize to zero under this extreme scale. The patch stops them becoming NaN. It cannot preserve their original magnitudes at that scale. FP16 reconstructs to 65536 in FP32, distinct from the pre-narrowing cap of 65504. Negative overflow, infinity and ordinary rows are also retained in [the results](gpu.json). Reconstruction here is an explicit FP32 multiply outside the upstream kernel. The [H200 end-to-end vLLM v0.35.0 study](../vllm_bf16/README.md) traces whether that `+inf` reaches GEMM2, `moe_sum`, `RMSNorm`, and logits under real `128x128` block-FP8 weights.
+**The BF16 outlier still reconstructs to +∞.** E4M3FN `0x78` represents 256. At scale 2¹²⁰ the exact product 2¹²⁸ exceeds FP32 range. The 127 ordinary neighbors quantize to zero under this extreme scale. The patch stops them becoming NaN. It cannot preserve their original magnitudes at that scale. FP16 reconstructs to 65536 in FP32, distinct from the pre-narrowing cap of 65504. Negative overflow, infinity and ordinary rows are also retained in [the results](gpu.json). Reconstruction here is an explicit FP32 multiply outside the upstream kernel. The [H200 composition study](../vllm_bf16/README.md) tests GEMM2, `moe_sum`, RMSNorm and a synthetic output projection with random block-FP8 weights. A separate audit examines trained DeepSeek-V3 weights.
 
 ## TensorRT-LLM
 

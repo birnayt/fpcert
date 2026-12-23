@@ -1,28 +1,26 @@
 # fpcert
 
-**Find floating-point counterexamples in PTX, Triton MLIR and LLVM IR.** Run the analysis on a CPU, inspect inputs in hexadecimal and compare a candidate fix under the same numerical property.
+**Find floating-point counterexamples in PTX, Triton MLIR and LLVM IR on a CPU.** Compare two versions of a kernel and get the input bits that trigger a numerical failure.
 
-When every selected logit is `-17`, a router can produce `NaN` even though all inputs are finite. In FP32, `1 + exp(-17)` rounds to `1`. Each `sqrt(log(1 + exp(x)))` score becomes zero, and normalization divides zero by zero.
+Give the [SGLang Triton router](verification/sglang/README.md) eight selected logits of `-17` and the base version returns eight NaNs. Why? In FP32, `1 + exp(-17)` rounds to `1`. Each `sqrt(log(1 + exp(x)))` score becomes zero. Normalizing the scores divides zero by zero.
 
-![SGLang reduced TTIR example. Input -17 (0xc1880000) leads to NaN. Z3 finds no violation of NO_UNEXPECTED_NAN in the patched model.](docs/assets/demo.gif)
+![Eight equal logits of -17 produce eight NaNs. A reduced CPU model yields 0xc1880000. In a separate RTX 5090 replay the proposed upstream patch returns eight weights of 0.125.](docs/assets/demo.gif)
 
-[Reproduce vLLM and TensorRT-LLM on Blackwell](verification/quant/README.md). Two RTX 5090 runs checked pinned upstream kernels and converter specializations. The vLLM patch removed all 127 NaN neighbors in the BF16 overflow test, while the extreme lane still reconstructed to infinity. In the TensorRT-LLM test, a nonzero maximum of 2⁻¹⁰ yielded a zero scale. The PR and fixture guards then produced different packed bytes. [Replay the checked IR slices and numerical results](https://github.com/birnayt/fpcert/actions/workflows/quant.yml).
-
-[TensorRT-LLM dispatch on a B200](verification/fused/README.md). The fused add + RMSNorm + NVFP4 kernel preserved −6 in both supported input types. The PyTorch operator rejected FP32. Forcing a float converter in an experimental build changed −6 to negative zero.
+[CPU examples](#quickstart) · [Hardware replays](#hardware-replays) · [Upstream PRs](#upstream-pull-requests) · [Results](#results-on-270-compiled-gpu-ir-units) · [Limitations](#scope-and-limitations)
 
 ## Quickstart
 
-Requires **Python >= 3.11**. On Linux, if `gmpy2` builds from source or you pass `.c` files to `scan-ir`, install `clang`, `libgmp-dev`, `libmpfr-dev`, and `libmpc-dev`.
+Python 3.11+ on Linux or macOS. The bundled IR files need no GPU, CUDA toolkit or Triton installation. On Debian or Ubuntu, install `libgmp-dev libmpfr-dev libmpc-dev` if `gmpy2` builds from source. Scanning C source also requires `clang`.
 
 ```bash
-git clone https://github.com/birnayt/fpcert.git fpcert
+git clone https://github.com/birnayt/fpcert.git
 cd fpcert
-pip install -e ".[smt]"
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[smt]"
 ```
 
-*(A zero-dependency core install `pip install -e .` runs Stage A abstract interpretation via `fpcert scan-ir --stage-a-only` without `z3-solver` or `gmpy2`. `verify-ir`, `certify-ir`, and Stage B SMT require `.[smt]`.)*
-
-### 1. Reproduce the SGLang routing failure on CPU
+### 1. Find the SGLang counterexample
 
 ```bash
 fpcert verify-ir \
@@ -39,13 +37,29 @@ fpcert verify-ir: verdict=PATCH_VERIFIED_FIX
   patched [NO_UNEXPECTED_NAN]: UNSAT sev=SAFE witness={} obs=None
 ```
 
-`0xc1880000` is FP32 `-17`. The [reduced TTIR example](examples/sglang_hash_topk/) uses one score divided by itself to isolate the zero denominator. Its patch uses a negative-tail branch and a safe denominator. [SGLang #60334](https://github.com/sgl-project/sglang/pull/60334) uses a compensated formula and adds an epsilon to the sum. A [reviewer reproduced the upstream failure and checked the patch on eight H20 GPUs](https://github.com/sgl-project/sglang/pull/60334#pullrequestreview-6457076991) with synthetic inputs.
+`0xc1880000` is FP32 `-17`. This [scalar TTIR example](examples/sglang_hash_topk/) divides one score by itself to isolate the zero denominator. Its patch uses a negative-tail branch and a safe denominator. [SGLang #60334](https://github.com/sgl-project/sglang/pull/60334) uses a compensated formula and adds an epsilon to the sum.
 
-[Replay the SGLang normalization proof and GPU experiment](verification/sglang/README.md). Directly invoking the pinned upstream Triton wrapper on an RTX 5090 gave eight NaNs at `-17` on the base and eight weights of `0.125` on the patch. At `-100`, the patched weights were finite but summed to `0.1336742`. The proof checks the score and normalization slices of the captured TTIR, the exact epsilon mass formula and the recorded FP32 words. [CI rebuilds the two Triton modules and independently checks the export](https://github.com/birnayt/fpcert/actions/workflows/sglang.yml).
+**Read the verdict within the input contract.** `SAT` gives a counterexample replayed in the model. `UNSAT` rules out the selected violation on the extracted slice under its assumptions. `UNKNOWN` is inconclusive. `PATCH_VERIFIED_FIX` leaves full equivalence, hardware behavior and performance open. A separate clean-domain comparison is available in the Python API. The CLI leaves `clean_domain_equivalence` null.
 
-**Reading the verdict.** `SAT` gives a counterexample replayed in the model. `UNSAT` applies to the selected property on the extracted slice under its input assumptions. `UNKNOWN` is inconclusive. `PATCH_VERIFIED_FIX` does not establish full kernel equivalence, hardware behavior or performance. The Python API can request a separate clean-domain comparison. The CLI leaves `clean_domain_equivalence` null. Inspect `--json` for details and register warnings.
+## Hardware replays
 
-### 2. Inspect a noncanonical NVFP4 payload in a reduced PTX model
+These experiments use synthetic inputs and pinned source revisions. Each link includes the harness, recorded outputs and scope.
+
+| Experiment | Observation |
+|---|---|
+| [SGLang on two RTX 5090s](verification/sglang/README.md) | Calling the Triton wrapper directly at `-17` gave eight NaNs on the base and eight weights of `0.125` on the proposed patch. The patched weights summed to `0.1336742` at `-100` and zero at `-250`. |
+| [vLLM on RTX 5090](verification/quant/README.md) | With a synthetic BF16 outlier, 127 neighbors went from NaN to zero in explicit FP32 reconstruction. The outlier still reconstructed to `+inf`. This test ends before the next layer. |
+| [vLLM on H200](verification/vllm_bf16/README.md) | With induced extreme inputs and synthetic weights, the quantizer patch alone left 4,096 NaN logits on the affected token. Regrouping the GEMM2 scales yielded 4,096 zeros. Adding max-scaled RMSNorm recovered the downstream FP64 argmax. The DeepSeek-V3 bounds for expert 0 in layers 3 and 60 rule out this input under the audited assumptions. |
+| [TensorRT-LLM on B200](verification/fused/README.md) | In the fused RMSNorm + NVFP4 test, FP16 and BF16 preserved `-6`. The operator rejected FP32. Forcing a float converter in a modified build yielded negative zero. |
+
+The SGLang replay bypasses default CUDA C++ dispatch. A [reviewer also reproduced the failure and checked the patch on eight H20 GPUs](https://github.com/sgl-project/sglang/pull/60334#pullrequestreview-6457076991). These are kernel experiments with no LLM loaded.
+
+[CI checks selected SGLang theorems and recorded words](https://github.com/birnayt/fpcert/actions/workflows/sglang.yml). For an exact score sum `S`, the patched mass is `S / (S + eps)`. At `-100` the fallback factor `exp(-50)` is normal but tiny compared with the epsilon. At `-250` even `exp(-125)` rounds to zero in FP32. The exact identity alone cannot model underflow. The Lean proofs and independent checker cover specific arithmetic models and captures. The compiler and GPU execution remain outside the proof.
+
+## More CPU examples
+
+<details>
+<summary>2. TensorRT-LLM · Noncanonical NVFP4 payload</summary>
 
 ```bash
 fpcert verify-ir \
@@ -65,9 +79,12 @@ fpcert verify-ir: verdict=PATCH_VERIFIED_FIX
 
 With `ld_1 = 0` and global scale `ld_2 = 1` the local E4M3 scale becomes zero. The reciprocal is infinite and `0 * inf` produces NaN. The E2M1 conversion maps NaN to `+6` (`0x7`). The model observes the conversion, with packing outside the checked cone. [TensorRT-LLM #24462](https://github.com/NVIDIA/TensorRT-LLM/pull/24462) reports `0x77` for two packed values instead of `0x00` on Blackwell. **Both payloads dequantize to zero with a zero scale.** The issue here is canonical encoding.
 
-The [PR](https://github.com/NVIDIA/TensorRT-LLM/pull/24462/files) tests `vecMax != 0`. This [example](examples/trtllm_fp4_converter/patched.ptx) tests `SFValue != 0` **after** E4M3 narrowing. A zero lane next to `2^-10` with global scale `1` distinguishes the guards in the model. The maximum is positive while the narrowed scale is zero. The stronger example guard selects zero. This check covers the example and makes no claim about reachability of that mixed case in the upstream kernel. The `+4` delta counts virtual PTX declarations. No physical register logs were supplied.
+The [PR](https://github.com/NVIDIA/TensorRT-LLM/pull/24462/files) tests `vecMax != 0`. This [example](examples/trtllm_fp4_converter/patched.ptx) tests `SFValue != 0` **after** E4M3 narrowing. A zero lane next to `2^-10` with global scale `1` distinguishes the guards in the model. The maximum is positive while the narrowed scale is zero. The stronger example guard selects zero. The [converter replay](verification/quant/README.md) compares both guards on hardware. See the [fused operator](verification/fused/README.md) for dispatch constraints. The `+4` delta counts virtual PTX declarations. No physical register logs were supplied.
 
-### 3. Reproduce a positive FP16 product turning into negative FP8
+</details>
+
+<details>
+<summary>3. vLLM · A positive FP16 product becomes negative FP8</summary>
 
 ```bash
 fpcert verify-ir \
@@ -84,11 +101,14 @@ fpcert verify-ir: verdict=PATCH_VERIFIED_FIX
   patched [NO_SILENT_SATURATION_CORRUPTION]: UNSAT sev=SAFE witness={} obs=None
 ```
 
-This [scalar reduction of the vLLM failure](examples/vllm_silu_mul_quant/) uses `load_8` and `load_9` in **both** files. Bounds refer to parsed node IDs. Check both files if you change the IR. The example isolates multiplication, narrowing and the clamp. It omits SiLU, the group reduction and power-of-two scale selection. [vLLM #76940](https://github.com/vllm-project/vllm/pull/76940) separately reports a BF16 production path and 127 finite neighbors becoming NaN **on dequantization** in a 128-element group.
+This [scalar reduction of the vLLM failure](examples/vllm_silu_mul_quant/) uses `load_8` and `load_9` in **both** files. Bounds refer to parsed node IDs. Check both files if you change the IR. The example isolates multiplication, narrowing and the clamp. It omits SiLU, the group reduction and power-of-two scale selection. [vLLM #76940](https://github.com/vllm-project/vllm/pull/76940) separately reports a BF16 kernel path and 127 finite neighbors becoming NaN **on dequantization** in a 128-element group.
 
 Here both FP16 inputs are strictly positive (`load_8 = 0x5eae = +427.5`, `load_9 = 0x5be0 = +252.0`). Their product `+107730.0` overflows FP16 (`max = 65504.0`) to `+inf`, yielding `scale = +inf`, `val / scale = +inf / +inf = NaN`, and `maxnum(NaN, -448.0)` silently swallows `NaN` into `-448.0` (flipping the sign of a positive overflow). Clamping before the FP16 downcast eliminates the violation (`UNSAT`).
 
-### 4. Verify `(-inf) - (-inf) = NaN` fix with user-supplied `ptxas -v` register-pressure gating (`NVIDIA/TransformerEngine#4180`)
+</details>
+
+<details>
+<summary>4. Transformer Engine · Empty LSE partitions and register counts</summary>
 
 ```bash
 fpcert verify-ir \
@@ -111,12 +131,29 @@ fpcert verify-ir: verdict=PATCH_VERIFIED_FIX
 
 *(Here `--allow-neginf ld_4 --allow-neginf ld_5` models empty context-parallel LSE partitions. Physical `ptxas -v` counts `ptxas_regs_delta=0`, `spill_stores_delta=0` override the virtual `.reg` delta `+2`.)*
 
-### 5. Optional: emit and independently verify a Lean 4 structural model certificate (`certify-ir`)
+</details>
 
-For supported patterns, `certify-ir` combines the SMT result with Lean theorems about an extracted arithmetic model. The independent typechecker checks those theorems. Z3 and the translation from IR remain trusted. The zero-block dequantization theorem alone cannot distinguish the two payloads above. The [FP4 certification workflow](https://github.com/birnayt/fpcert/actions/workflows/certification.yml) requires five checks without skips and runs nanoda on a second runner. It exports a separate proof that an all-zero block produces the canonical byte `0x00` in the quantizer model. [Replay both exports or run the standalone RTX 5090 probe](verification/README.md).
+<details>
+<summary>5. oneDNN · Cancellation in the negative tail of GELU</summary>
+
+```bash
+fpcert verify-ir \
+  --orig examples/onednn_gelu_erf/orig.ll \
+  --patched examples/onednn_gelu_erf/patched.ll \
+  --property NO_CATASTROPHIC_CANCELLATION
+```
+
+At `arg_1 = 0xc0c00000` (FP32 `-6`), the original expression returns negative zero. The patched model yields `UNSAT` for this property. The [example](examples/onednn_gelu_erf/) uses LLVM IR from a C reference model of the x64 JIT polynomial. The actual Xbyak JIT emits machine code directly.
+
+</details>
+
+<details>
+<summary>Optional · Independently check a Lean 4 model certificate</summary>
+
+For supported patterns, `certify-ir` combines the SMT result with Lean theorems about an extracted arithmetic model. The independent typechecker checks those theorems. Z3 and the translation from IR remain trusted. The zero-block dequantization theorem alone cannot distinguish the two payloads above. The [FP4 certification workflow](https://github.com/birnayt/fpcert/actions/workflows/certification.yml) requires six checks without skips and runs nanoda on a second runner. It exports a separate proof that an all-zero block produces the canonical byte `0x00` in the quantizer model. [Replay both exports or run the standalone RTX 5090 probe](verification/README.md).
 
 **Prerequisites for this step**
-1. Install [elan](https://github.com/leanprover/elan) and build the zero-Mathlib Lean 4 library (`lean/lean-toolchain` pins `leanprover/lean4:v4.34.1`, zero packages in `lean/lake-manifest.json`, builds in ~15 seconds):
+1. Install [elan](https://github.com/leanprover/elan) and build the zero-Mathlib Lean 4 library (`lean/lean-toolchain` pins `leanprover/lean4:v4.34.1`, zero packages in `lean/lake-manifest.json`):
    ```bash
    cd lean && lake build microscaling kernel_proofs && cd ..
    ```
@@ -141,7 +178,7 @@ fpcert certify-ir: certified=True scope=Z3_IR_UNSAT_PLUS_LEAN4_STRUCTURAL_MODEL_
   axioms: {'FpCert.AutoCert_fp4_converter_patched_sfvalue_31f57cfc.ir_guarded_scale_zero_safe': ['propext', 'Quot.sound'], 'FpCert.AutoCert_fp4_converter_patched_sfvalue_31f57cfc.ir_nvfp4_zero_block_no_silent_saturation': ['propext', 'Quot.sound'], 'FpCert.AutoCert_fp4_converter_patched_sfvalue_31f57cfc.ir_nvfp4_elem_quant_error_bound': ['propext', 'Quot.sound']}
 ```
 
----
+</details>
 
 ## CLI Reference
 
@@ -156,31 +193,27 @@ Only `--orig` and `--patched` are required for `verify-ir`. By default it checks
 
 `scan-wheel` requires extractable PTX. Compiled members require `cuobjdump`, SASS-only binaries provide no PTX and failed member extractions can be skipped. Check `kernels_extracted` and `stage_b_checked`. Stage B examines up to 30 suspects by default (`--smt-top`). Zero findings can mean zero coverage.
 
----
+A core install (`pip install -e .`) supports `fpcert scan-ir --stage-a-only` without solver dependencies. Install `.[smt]` for Stage B, `verify-ir` and `certify-ir`.
 
-## Upstream Bug Reports and Patches (as of 2026-12-23)
+## Upstream pull requests
 
-These nine reports document different kinds of evidence, including standalone CUDA tests, upstream kernel runs and CPU benchmarks. The five bundled examples are reduced models. Hardware results and resource counts apply only to the configurations described in each PR.
+All nine were open on 2026-12-23. The links distinguish reduced examples, reviewer observations and experiments reported in each PR. An approving review can apply to a specific revision while more reviews are required.
 
-| Repository & PR | IR Format | Reported behavior | Status (2026-12-23) | Bundled Example |
-|---|---|---|---|---|
-| [`NVIDIA/TensorRT-LLM#24462`](https://github.com/NVIDIA/TensorRT-LLM/pull/24462) | PTX (`sm_120a`) | All-zero block, noncanonical FP4 payload with zero scale. Example guard differs from PR. | OPEN (reviewer-approved) | [`examples/trtllm_fp4_converter/`](examples/trtllm_fp4_converter/) |
-| [`uxlfoundation/oneDNN#6896`](https://github.com/uxlfoundation/oneDNN/pull/6896) | LLVM IR (C reference model of x64 JIT) | Negative-tail catastrophic cancellation in x64 `gelu_erf` (`1 + erf(-x)` -> `0.0`) | OPEN (reviewer-approved) | [`examples/onednn_gelu_erf/`](examples/onednn_gelu_erf/) |
-| [`vllm-project/vllm#76940`](https://github.com/vllm-project/vllm/pull/76940) | Triton `.ttir` | FP16 overflow -> `+inf` -> `div(+inf,+inf) = NaN` -> sign-flip `-448.0` and 127 neighbors becoming NaN on dequantization | OPEN | [`examples/vllm_silu_mul_quant/`](examples/vllm_silu_mul_quant/) |
-| [`sgl-project/sglang#60334`](https://github.com/sgl-project/sglang/pull/60334) | Triton `.ttir` | FP32 rounding collapses `sqrt(softplus(x))` to `0.0` for `x <= -16.64` -> `0/0 = NaN` in DeepSeek-V4 router | OPEN (reproduced and verified by a reviewer on 8x H20) | [`examples/sglang_hash_topk/`](examples/sglang_hash_topk/) |
-| [`NVIDIA/TransformerEngine#4180`](https://github.com/NVIDIA/TransformerEngine/pull/4180) | PTX (`sm_90a` PTX, tested on `sm_120`) | `(-inf) - (-inf) = NaN` in context-parallel `LseCorrectionFunctor` (`13 -> 13` physical regs, `0` spills) | OPEN | [`examples/transformer_engine_lse/`](examples/transformer_engine_lse/) |
-| [`sgl-project/sglang#60620`](https://github.com/sgl-project/sglang/pull/60620) | Triton `.ttir` | FP16 overflow sign-flip, 127 neighbors becoming NaN on dequantization, and `NaN` masking in `silu_and_mul_block_quant` | OPEN | related case, no dedicated fixture |
-| [`flashinfer-ai/flashinfer#11234`](https://github.com/flashinfer-ai/flashinfer/pull/11234) | PTX (`sm_90a` PTX, tested on `sm_120`) | Negative-tail cancellation (`x <= -16.64 -> 0.0`) in shared Mamba-2 `softplus` (`10 -> 10` physical regs) | OPEN | see [`docs/upstream_lessons.md`](docs/upstream_lessons.md) |
-| [`pytorch/FBGEMM#7088`](https://github.com/pytorch/FBGEMM/pull/7088) | Triton `.ttir` | FP32 product overflow on BF16 inputs, infinite inverse scale, sign-flip, 127 neighbors becoming NaN on dequantization, and `NaN` masking in `_fbgemm_silu_mul_quant` | OPEN | related case, no dedicated fixture |
-| [`deepseek-ai/DeepGEMM#593`](https://github.com/deepseek-ai/DeepGEMM/pull/593) | PTX (`sm_120`) | Negative-tail `expf` underflow in `sm100_mega_gate` `sqrt_softplus` (`25 -> 20` physical regs in `vec4` overload on `sm_120`, `-5` regs) | OPEN | see [`docs/upstream_lessons.md`](docs/upstream_lessons.md) |
-
-*(Note: `examples/onednn_gelu_erf/` is compiled with `clang -S -emit-llvm -O2` from a C reference model of the x64 Xbyak JIT `gelu_erf` polynomial because Xbyak emits machine code directly rather than LLVM IR. Additional earlier Rust SIMD PRs that informed our register-pressure and contract-triage rules, outside the GPU/LLVM IR pipeline, are recorded in [`docs/upstream_lessons.md`](docs/upstream_lessons.md).)*
-
----
+| PR | Reported behavior | Evidence or example |
+|---|---|---|
+| [`sgl-project/sglang#60334`](https://github.com/sgl-project/sglang/pull/60334) | Zero scores lead to NaN routing weights | [Reviewer replay on 8× H20](https://github.com/sgl-project/sglang/pull/60334#pullrequestreview-6457076991) · [TTIR](examples/sglang_hash_topk/) |
+| [`vllm-project/vllm#76940`](https://github.com/vllm-project/vllm/pull/76940) | Overflow in SiLU × up projection and group quantization | [FP16 TTIR](examples/vllm_silu_mul_quant/) · [BF16 reconstruction](verification/quant/README.md) |
+| [`NVIDIA/TensorRT-LLM#24462`](https://github.com/NVIDIA/TensorRT-LLM/pull/24462) | Noncanonical FP4 encoding for an all-zero block | [Approving review on an earlier revision](https://github.com/NVIDIA/TensorRT-LLM/pull/24462#pullrequestreview-6457341418) · [PTX with a different guard](examples/trtllm_fp4_converter/) |
+| [`uxlfoundation/oneDNN#6896`](https://github.com/uxlfoundation/oneDNN/pull/6896) | Negative-tail cancellation in x64 GELU | [Approving review on the current revision](https://github.com/uxlfoundation/oneDNN/pull/6896#pullrequestreview-6470532903) · [C model](examples/onednn_gelu_erf/) |
+| [`NVIDIA/TransformerEngine#4180`](https://github.com/NVIDIA/TransformerEngine/pull/4180) | Negative infinity minus negative infinity in LSE correction | [PTX and assembler logs](examples/transformer_engine_lse/) |
+| [`sgl-project/sglang#60620`](https://github.com/sgl-project/sglang/pull/60620) | FP16 overflow and NaN masking in block quantization | PR reproducer |
+| [`flashinfer-ai/flashinfer#11234`](https://github.com/flashinfer-ai/flashinfer/pull/11234) | Cancellation in Mamba-2 softplus | [Upstream notes](docs/upstream_lessons.md) |
+| [`pytorch/FBGEMM#7088`](https://github.com/pytorch/FBGEMM/pull/7088) | FP32 product overflow with BF16 inputs in fused quantization | PR reproducer |
+| [`deepseek-ai/DeepGEMM#593`](https://github.com/deepseek-ai/DeepGEMM/pull/593) | Exponential underflow in `sqrt_softplus` | [Upstream notes](docs/upstream_lessons.md) |
 
 ## Results on 270 compiled GPU IR units
 
-The [development comparison](benchmarks/production_ablation.md) covers 129 Triton TTIR units, 81 CUDA C++ PTX units and 60 PTX lowerings of a subset of the Triton kernels. The counts include multiple representations of the same source. The public data are aggregate results. The complete corpus, per-alert labels and historical runs are unavailable for independent reproduction.
+The [development comparison](benchmarks/production_ablation.md) covers 129 Triton TTIR units, 81 CUDA C++ PTX units and 60 PTX lowerings of a subset of the Triton kernels. The counts include multiple representations of the same source. The author manually classified the alerts. Only aggregate results are public. The complete corpus, per-alert labels and historical runs are unavailable for independent reproduction.
 
 ![Stage B resolved 141 of 147 PTX targets. Of 28 SAT alerts, 17 were judged genuine and 11 false.](docs/assets/ablation_270.png)
 
@@ -210,8 +243,10 @@ Stage A tracks intervals, nine IEEE value classes, FTZ and guards. Stage B slice
 
 ## Running Tests
 
+CI runs the suite on Linux x86-64 and ARM64. Use Linux for the complete offline Triton tests. On macOS, `uvx` can be detected even when no compatible Triton wheel exists. The five CPU examples above use precompiled files.
+
 ```bash
-pip install -e ".[smt,dev]"
+python -m pip install -e ".[smt,dev]" uv
 pytest -v
 
 # Require real Lean 4.34.1 + lean4export + nanoda_bin (fail instead of skipping if absent):
@@ -225,7 +260,7 @@ FPCERT_REQUIRE_LEAN=1 pytest -v
 
 - [`docs/architecture.md`](docs/architecture.md): NumIR, Stage A/B/C pipeline, hardware semantics, Lean 4 trusted computing base, and register-pressure rules.
 - [`docs/upstream_lessons.md`](docs/upstream_lessons.md): Empirical upstream review lessons and register-pressure guidelines.
-- [`benchmarks/production_ablation.md`](benchmarks/production_ablation.md): Aggregate results across three development iterations and false-positive breakdown.
+- [`benchmarks/production_ablation.md`](benchmarks/production_ablation.md): Aggregate results across three development iterations and false alert breakdown.
 
 ## License
 
