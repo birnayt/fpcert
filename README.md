@@ -8,6 +8,8 @@ When every selected logit is `-17`, a router can produce `NaN` even though all i
 
 [Reproduce vLLM and TensorRT-LLM on Blackwell](verification/quant/README.md). Two RTX 5090 runs checked pinned upstream kernels and converter specializations. The vLLM patch removed all 127 NaN neighbors in the BF16 overflow test, while the extreme lane still reconstructed to infinity. In the TensorRT-LLM test, a nonzero maximum of 2⁻¹⁰ yielded a zero scale. The PR and fixture guards then produced different packed bytes. [Replay the checked IR slices and numerical results](https://github.com/birnayt/fpcert/actions/workflows/quant.yml).
 
+[TensorRT-LLM dispatch on a B200](verification/fused/README.md). The fused add + RMSNorm + NVFP4 kernel preserved −6 in both supported input types. The PyTorch operator rejected FP32. Forcing a float converter in an experimental build changed −6 to negative zero.
+
 ## Quickstart
 
 Requires **Python >= 3.11**. On Linux, if `gmpy2` builds from source or you pass `.c` files to `scan-ir`, install `clang`, `libgmp-dev`, `libmpfr-dev`, and `libmpc-dev`.

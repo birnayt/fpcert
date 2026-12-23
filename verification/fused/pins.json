@@ -1,0 +1,117 @@
+{
+  "ws_layernorm.cuh": [
+    "0977ede9c7ee8bb202092994d63c72e1766883a4",
+    "cpp/tensorrt_llm/kernels/fusedLayernormKernels/ws_layernorm.cuh",
+    "03b1d93fbe1fee7ab2c5c2e6659710c99245538761139fd702a1db32aa04661b"
+  ],
+  "release_ws_layernorm.cuh": [
+    "c66df86d8aab46949d25e072edce20a541f7aea6",
+    "cpp/tensorrt_llm/kernels/fusedLayernormKernels/ws_layernorm.cuh",
+    "03b1d93fbe1fee7ab2c5c2e6659710c99245538761139fd702a1db32aa04661b"
+  ],
+  "ws_layernorm.h": [
+    "0977ede9c7ee8bb202092994d63c72e1766883a4",
+    "cpp/tensorrt_llm/kernels/fusedLayernormKernels/ws_layernorm.h",
+    "13ef2a82c19a80ff3532b0c3f6c8dd1f87d5ed7b8ccb9e7e3282c4c075f17a88"
+  ],
+  "ws_layernorm_fp4_traits.cu": [
+    "0977ede9c7ee8bb202092994d63c72e1766883a4",
+    "cpp/tensorrt_llm/kernels/fusedLayernormKernels/ws_layernorm_fp4_traits.cu",
+    "39a3bb2ffa702a15686a350a5bbeac006f4a1da85fbb74759da91539f4704236"
+  ],
+  "release_ws_layernorm_fp4_traits.cu": [
+    "c66df86d8aab46949d25e072edce20a541f7aea6",
+    "cpp/tensorrt_llm/kernels/fusedLayernormKernels/ws_layernorm_fp4_traits.cu",
+    "39a3bb2ffa702a15686a350a5bbeac006f4a1da85fbb74759da91539f4704236"
+  ],
+  "layernorm_param.h": [
+    "0977ede9c7ee8bb202092994d63c72e1766883a4",
+    "cpp/tensorrt_llm/kernels/fusedLayernormKernels/layernorm_param.h",
+    "c28e8eb3f3f2a4424e781e2bd96cc00ee3dc49345dfd9272fb6b72aac43a1a15"
+  ],
+  "fp4_converter.cuh": [
+    "0977ede9c7ee8bb202092994d63c72e1766883a4",
+    "cpp/tensorrt_llm/kernels/fusedLayernormKernels/fp4_converter.cuh",
+    "7d55ac5f70bb5fe69081feedd324a755991a32a233e8d9dddaecd1f69e9a598b"
+  ],
+  "pr_fp4_converter.cuh": [
+    "6aa770a98ef5c38793df7157b0442ef70f81fd15",
+    "cpp/tensorrt_llm/kernels/fusedLayernormKernels/fp4_converter.cuh",
+    "9582451051cbe39246f10fdc52059c4bb97537c49fb3ec1928ac1679c297ef1e"
+  ],
+  "release_fp4_converter.cuh": [
+    "c66df86d8aab46949d25e072edce20a541f7aea6",
+    "cpp/tensorrt_llm/kernels/fusedLayernormKernels/fp4_converter.cuh",
+    "7d55ac5f70bb5fe69081feedd324a755991a32a233e8d9dddaecd1f69e9a598b"
+  ],
+  "low_latency_layernorm.cuh": [
+    "0977ede9c7ee8bb202092994d63c72e1766883a4",
+    "cpp/tensorrt_llm/kernels/fusedLayernormKernels/low_latency_layernorm.cuh",
+    "2e56142031d63b952f62e5334ee8b677622779e346588bb440452bc69fd26cf1"
+  ],
+  "quantization.cuh": [
+    "0977ede9c7ee8bb202092994d63c72e1766883a4",
+    "cpp/tensorrt_llm/kernels/quantization.cuh",
+    "99c8859a215917feb40faf79def0e2b7f078352a596e63c5ec0c2e9f801fbff5"
+  ],
+  "quantization.h": [
+    "0977ede9c7ee8bb202092994d63c72e1766883a4",
+    "cpp/tensorrt_llm/kernels/quantization.h",
+    "4a64db27f63ba18c790087bcae314ad9b3eec3f9ca1907cfe314faaf0c3594d7"
+  ],
+  "cudaUtils.h": [
+    "0977ede9c7ee8bb202092994d63c72e1766883a4",
+    "cpp/include/tensorrt_llm/common/cudaUtils.h",
+    "ded7331b03df55ebc6d07b3fab932533ceed0cdc7e6db0ddbf56eff9a1cf2774"
+  ],
+  "cudaFp8Utils.h": [
+    "0977ede9c7ee8bb202092994d63c72e1766883a4",
+    "cpp/include/tensorrt_llm/common/cudaFp8Utils.h",
+    "8df18b33fb4281c953e478364073c3b74f44a241025784b09e910b1d0021aa52"
+  ],
+  "archCondition.h": [
+    "0977ede9c7ee8bb202092994d63c72e1766883a4",
+    "cpp/include/tensorrt_llm/kernels/archCondition.h",
+    "0df6a3e84fe4e0d8e44eac70b5382c91ac36e6642b55000da04e49dde78b2d0a"
+  ],
+  "cudaBufferUtils.cuh": [
+    "0977ede9c7ee8bb202092994d63c72e1766883a4",
+    "cpp/tensorrt_llm/common/cudaBufferUtils.cuh",
+    "6b4888553f132d7f52cf6d7ec37968bef95e601430145e2c1a1944009ee76e12"
+  ],
+  "cudaTypeUtils.cuh": [
+    "0977ede9c7ee8bb202092994d63c72e1766883a4",
+    "cpp/tensorrt_llm/common/cudaTypeUtils.cuh",
+    "7b280cb08cf6b0756132265de0b891bd6b705ff0a1a241ccefa066b378a1a2ed"
+  ],
+  "reduceKernelUtils.cuh": [
+    "0977ede9c7ee8bb202092994d63c72e1766883a4",
+    "cpp/tensorrt_llm/common/reduceKernelUtils.cuh",
+    "23248846d98fc9007014a25816cec7e785f3f6b47c79f1a0466f09e6f4f637db"
+  ],
+  "fusedAddRMSNormQuant.cpp": [
+    "0977ede9c7ee8bb202092994d63c72e1766883a4",
+    "cpp/tensorrt_llm/thop/fusedAddRMSNormQuant.cpp",
+    "d6e7c5f2242a5c287da8358f43f0420a0c7401779f12b2f555276499fcfbdd36"
+  ],
+  "release_fusedAddRMSNormQuant.cpp": [
+    "c66df86d8aab46949d25e072edce20a541f7aea6",
+    "cpp/tensorrt_llm/thop/fusedAddRMSNormQuant.cpp",
+    "d6e7c5f2242a5c287da8358f43f0420a0c7401779f12b2f555276499fcfbdd36"
+  ],
+  "thUtils.h": [
+    "0977ede9c7ee8bb202092994d63c72e1766883a4",
+    "cpp/tensorrt_llm/thop/thUtils.h",
+    "8419e07dfca4b7ed03d0b633788b1d9a6f1773bb98dc4c8f1c3c53827cac5be6"
+  ],
+  "rms_norm.py": [
+    "0977ede9c7ee8bb202092994d63c72e1766883a4",
+    "tensorrt_llm/_torch/modules/rms_norm.py",
+    "9160bfa0ce11adcf70a29856e92bc1bb96ca97371cd3e35958be3bd7981b5c22"
+  ],
+  "release_rms_norm.py": [
+    "c66df86d8aab46949d25e072edce20a541f7aea6",
+    "tensorrt_llm/_torch/modules/rms_norm.py",
+    "23f814c80bd47d73594a2f1b227cb08308d482326b3a747a7dffab6a96865c02"
+  ]
+}

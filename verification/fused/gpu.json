@@ -1,0 +1,216 @@
+{
+  "absolute": {
+    "bf16": {
+      "hp": "1caa9bdeedf440d49c23c61c152d794cd8bd0d0a5c4e0fd8428469cd003768f4",
+      "payload": "dd68f4e89901adef14fc3d49f287359c42483c1a7cb9db47461b1900df7d0271",
+      "samples": {
+        "negative": [
+          56,
+          "00000000000000f0"
+        ],
+        "positive": [
+          56,
+          "0700000000000000"
+        ],
+        "tiny": [
+          0,
+          "7777777777777777"
+        ],
+        "zero": [
+          0,
+          "0000000000000000"
+        ]
+      },
+      "scales": "608699fa74a72e99800cdd6e5b712d1995e7482e5f32151ee855b148dec925d6",
+      "sum": "8ddb1ae2b7b58a7313abb066deaec86872737c7ea9b4bc67ad069a3d1914e990"
+    },
+    "fp16": {
+      "hp": "17565c18e34b646d9e19050654d9ed9468af67a7ca13fb8fe346dfcb1917c786",
+      "payload": "dd68f4e89901adef14fc3d49f287359c42483c1a7cb9db47461b1900df7d0271",
+      "samples": {
+        "negative": [
+          56,
+          "00000000000000f0"
+        ],
+        "positive": [
+          56,
+          "0700000000000000"
+        ],
+        "tiny": [
+          0,
+          "7777777777777777"
+        ],
+        "zero": [
+          0,
+          "0000000000000000"
+        ]
+      },
+      "scales": "608699fa74a72e99800cdd6e5b712d1995e7482e5f32151ee855b148dec925d6",
+      "sum": "877836e5394bd9226231f02bc005a59e8aa4d4dbfd6c06258940df5d76357669"
+    },
+    "fp32": "rejected by dtype switch"
+  },
+  "driver": "580.126.09",
+  "forced": {
+    "bf16": {
+      "hp": "1caa9bdeedf440d49c23c61c152d794cd8bd0d0a5c4e0fd8428469cd003768f4",
+      "payload": "86907af0a78c6716007878883adbec95bfeb714a99a42f8b749f2dfcd3ac81f5",
+      "samples": {
+        "negative": [
+          0,
+          "0000000000000080"
+        ],
+        "positive": [
+          56,
+          "0700000000000000"
+        ],
+        "tiny": [
+          0,
+          "7777777777777777"
+        ],
+        "zero": [
+          0,
+          "0000000000000000"
+        ]
+      },
+      "scales": "7c216dad5dd973ac8667a01b5d63b2869cdbddabf491d79c6744b949d3b66200",
+      "sum": "8ddb1ae2b7b58a7313abb066deaec86872737c7ea9b4bc67ad069a3d1914e990"
+    },
+    "fp16": {
+      "hp": "17565c18e34b646d9e19050654d9ed9468af67a7ca13fb8fe346dfcb1917c786",
+      "payload": "86907af0a78c6716007878883adbec95bfeb714a99a42f8b749f2dfcd3ac81f5",
+      "samples": {
+        "negative": [
+          0,
+          "0000000000000080"
+        ],
+        "positive": [
+          56,
+          "0700000000000000"
+        ],
+        "tiny": [
+          0,
+          "7777777777777777"
+        ],
+        "zero": [
+          0,
+          "0000000000000000"
+        ]
+      },
+      "scales": "7c216dad5dd973ac8667a01b5d63b2869cdbddabf491d79c6744b949d3b66200",
+      "sum": "877836e5394bd9226231f02bc005a59e8aa4d4dbfd6c06258940df5d76357669"
+    },
+    "fp32": "rejected by dtype switch"
+  },
+  "gpu": "NVIDIA B200",
+  "launches_per_case": 2,
+  "main": {
+    "bf16": {
+      "hp": "1caa9bdeedf440d49c23c61c152d794cd8bd0d0a5c4e0fd8428469cd003768f4",
+      "payload": "989367d66cbc7efac7660877eaed9d56a2f4927c73c0aad7323d3eaf1d909372",
+      "samples": {
+        "negative": [
+          56,
+          "00000000000000f0"
+        ],
+        "positive": [
+          56,
+          "0700000000000000"
+        ],
+        "tiny": [
+          0,
+          "7777777777777777"
+        ],
+        "zero": [
+          0,
+          "7777777777777777"
+        ]
+      },
+      "scales": "608699fa74a72e99800cdd6e5b712d1995e7482e5f32151ee855b148dec925d6",
+      "sum": "8ddb1ae2b7b58a7313abb066deaec86872737c7ea9b4bc67ad069a3d1914e990"
+    },
+    "fp16": {
+      "hp": "17565c18e34b646d9e19050654d9ed9468af67a7ca13fb8fe346dfcb1917c786",
+      "payload": "989367d66cbc7efac7660877eaed9d56a2f4927c73c0aad7323d3eaf1d909372",
+      "samples": {
+        "negative": [
+          56,
+          "00000000000000f0"
+        ],
+        "positive": [
+          56,
+          "0700000000000000"
+        ],
+        "tiny": [
+          0,
+          "7777777777777777"
+        ],
+        "zero": [
+          0,
+          "7777777777777777"
+        ]
+      },
+      "scales": "608699fa74a72e99800cdd6e5b712d1995e7482e5f32151ee855b148dec925d6",
+      "sum": "877836e5394bd9226231f02bc005a59e8aa4d4dbfd6c06258940df5d76357669"
+    },
+    "fp32": "rejected by dtype switch"
+  },
+  "nvcc": "Build cuda_12.8.r12.8/compiler.35404655_0",
+  "pr": {
+    "bf16": {
+      "hp": "1caa9bdeedf440d49c23c61c152d794cd8bd0d0a5c4e0fd8428469cd003768f4",
+      "payload": "dd68f4e89901adef14fc3d49f287359c42483c1a7cb9db47461b1900df7d0271",
+      "samples": {
+        "negative": [
+          56,
+          "00000000000000f0"
+        ],
+        "positive": [
+          56,
+          "0700000000000000"
+        ],
+        "tiny": [
+          0,
+          "7777777777777777"
+        ],
+        "zero": [
+          0,
+          "0000000000000000"
+        ]
+      },
+      "scales": "608699fa74a72e99800cdd6e5b712d1995e7482e5f32151ee855b148dec925d6",
+      "sum": "8ddb1ae2b7b58a7313abb066deaec86872737c7ea9b4bc67ad069a3d1914e990"
+    },
+    "fp16": {
+      "hp": "17565c18e34b646d9e19050654d9ed9468af67a7ca13fb8fe346dfcb1917c786",
+      "payload": "dd68f4e89901adef14fc3d49f287359c42483c1a7cb9db47461b1900df7d0271",
+      "samples": {
+        "negative": [
+          56,
+          "00000000000000f0"
+        ],
+        "positive": [
+          56,
+          "0700000000000000"
+        ],
+        "tiny": [
+          0,
+          "7777777777777777"
+        ],
+        "zero": [
+          0,
+          "0000000000000000"
+        ]
+      },
+      "scales": "608699fa74a72e99800cdd6e5b712d1995e7482e5f32151ee855b148dec925d6",
+      "sum": "877836e5394bd9226231f02bc005a59e8aa4d4dbfd6c06258940df5d76357669"
+    },
+    "fp32": "rejected by dtype switch"
+  },
+  "shape": [
+    4096,
+    2048
+  ],
+  "sms": 148,
+  "torch": "2.7.1+cu128"
+}

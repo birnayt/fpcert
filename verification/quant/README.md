@@ -30,7 +30,7 @@ For each type, one warp processes 16 blocks of 16 values, global scale 1, E4M3 l
 
 These rows have scale zero. Both representations dequantize to zero. A nonzero maximum can produce a rounded zero scale. At global scale one, exact division by six and E4M3 round-to-nearest-even give a zero-scale boundary of 3/512. The GPU uses an approximate reciprocal. Both the boundary and the next tested point 3/512 + 2⁻¹⁴ were measured.
 
-**The float specialization uses a signed maximum.** With 15 zeros and −6, both half types returned scale 1 and final nibble `0xf`. The float PR entry returned scale 0 and final nibble `0x8` (negative zero). Changing only the denominator guard leaves that result unchanged. This behavior is specific to the tested specialization. Whether production dispatch selects it for those inputs remains open.
+**The float specialization uses a signed maximum.** With 15 zeros and −6, both half types returned scale 1 and final nibble `0xf`. The float PR entry returned scale 0 and final nibble `0x8` (negative zero). Changing only the denominator guard leaves that result unchanged. This behavior is specific to the tested specialization. The [B200 fused-kernel test](../fused/README.md) traced the upstream operator to half and BF16 only. The signed-maximum failure required an experimental float epilogue.
 
 ## Scope of verification
 
