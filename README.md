@@ -7,6 +7,8 @@ Given compiled kernel IR, `fpcert`:
 2. Slices each suspicious target cone backward and runs **Z3 `QF_FP`/`QF_BV` + 200-bit MPFR** (**Stage B**) to synthesize concrete bit-exact counterexample inputs or prove `UNSAT` over the extracted NumIR slice.
 3. Compares `orig` vs. `patched` IR differentially (`verify-ir`), parses user-supplied `ptxas -v` register/spill logs alongside PTX `.reg` declarations, and emits standalone **Lean 4 theorems over an extracted guarded arithmetic model** (`certify-ir`) independently typechecked by `nanoda_bin`.
 
+![fpcert terminal demo showing differential verification of Blackwell NVFP4, Triton FP8, and Ring-Attention LSE kernels](docs/assets/demo.gif)
+
 ---
 
 ## Quickstart
@@ -144,6 +146,8 @@ All 9 GPU and CPU pull requests below were discovered or verified with `fpcert`'
 ## Production Corpus Ablation (270 Real GPU IR Units)
 
 Measured apples-to-apples across three development iterations on a fixed corpus of **270 compiled GPU IR units** (**129 Triton `.ttir`** across `sm_90`/`gfx942`, **81 CUDA C++ `.ptx`**, **60 Triton-lowered `.sm90.ptx`** subsets of the Triton kernels; **0 synthetic lit fixtures**). Full metrics and root-cause breakdown are in [`benchmarks/production_ablation.md`](benchmarks/production_ablation.md).
+
+![fpcert 270-unit production GPU IR corpus ablation](docs/assets/ablation_270.png)
 
 | Metric | Iteration 1 (baseline) | Iteration 2 (cone slicing) | Iteration 3 (`fpcert 0.1.0`) |
 |---|---:|---:|---:|
