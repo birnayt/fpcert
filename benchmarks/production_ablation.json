@@ -1,5 +1,5 @@
 {
-  "schema_version": "fpcert_production_ablation_v1",
+  "schema_version": "fpcert_production_ablation_v2",
   "package_version": "0.1.0",
   "corpus": {
     "total_ir_units": 270,
@@ -26,12 +26,16 @@
       "overall_genuine_sat": 0,
       "overall_total_sat": 21,
       "overall_precision_pct": 0.0,
-      "known_target_rediscovery": "0/5"
+      "known_target_rediscovery": "0/5",
+      "ptx_stage_b_excluded": 0,
+      "ptx_resolution_pct": 0.0,
+      "overall_false_sat": 21,
+      "false_discovery_proportion_pct": 100.0
     },
     "iter_2_cone_slicing": {
       "label": "Iteration 2 (backward cone slicing + log-gated cancellation)",
       "ptx_stage_b_resolved": 141,
-      "ptx_stage_b_total": 141,
+      "ptx_stage_b_total": 147,
       "ptx_sigkill_timeouts": 0,
       "ptx_overflow_crashes": 0,
       "z3_exceptions": 1,
@@ -48,12 +52,16 @@
       "overall_genuine_sat": 10,
       "overall_total_sat": 39,
       "overall_precision_pct": 25.6,
-      "known_target_rediscovery": "3/5"
+      "known_target_rediscovery": "3/5",
+      "ptx_stage_b_excluded": 6,
+      "ptx_resolution_pct": 95.9,
+      "overall_false_sat": 29,
+      "false_discovery_proportion_pct": 74.4
     },
     "iter_3_current": {
       "label": "Iteration 3 (fpcert 0.1.0: finite float-bit contract + width guard + clamp-to-narrow routing)",
       "ptx_stage_b_resolved": 141,
-      "ptx_stage_b_total": 141,
+      "ptx_stage_b_total": 147,
       "ptx_sigkill_timeouts": 0,
       "ptx_overflow_crashes": 0,
       "z3_exceptions": 0,
@@ -70,7 +78,11 @@
       "overall_genuine_sat": 17,
       "overall_total_sat": 28,
       "overall_precision_pct": 60.7,
-      "known_target_rediscovery": "5/5"
+      "known_target_rediscovery": "5/5",
+      "ptx_stage_b_excluded": 6,
+      "ptx_resolution_pct": 95.9,
+      "overall_false_sat": 11,
+      "false_discovery_proportion_pct": 39.3
     }
   },
   "remaining_false_positives_iter_3": {
@@ -111,7 +123,7 @@
       "repo": "NVIDIA/TensorRT-LLM",
       "pr": 24462,
       "ir_format": "ptx",
-      "status_as_of_2026_12_23": "OPEN (approved by a maintainer, not yet merged)"
+      "status_as_of_2026_12_23": "OPEN (reviewer-approved)"
     },
     {
       "example": "examples/vllm_silu_mul_quant",
@@ -132,7 +144,7 @@
       "repo": "uxlfoundation/oneDNN",
       "pr": 6896,
       "ir_format": "ll",
-      "status_as_of_2026_12_23": "OPEN (approved by a maintainer, not yet merged)"
+      "status_as_of_2026_12_23": "OPEN (reviewer-approved)"
     },
     {
       "example": "examples/transformer_engine_lse",
@@ -163,5 +175,6 @@
       "pr": 593,
       "status_as_of_2026_12_23": "OPEN"
     }
-  ]
+  ],
+  "denominators": "PTX total includes targets excluded before solving. False discovery proportion counts false alerts among all SAT alerts. These are aggregate development snapshots."
 }

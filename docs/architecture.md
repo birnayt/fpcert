@@ -1,6 +1,6 @@
 # fpcert Architecture
 
-`fpcert` analyzes compiled GPU and CPU intermediate representations in a deterministic four-stage pipeline:
+`fpcert` analyzes compiled GPU and CPU intermediate representations in a shared IR and three analysis stages:
 
 ```text
   PTX (.ptx) / Triton MLIR (.ttir, .ttgir) / LLVM IR (.ll, .air, .c)
@@ -15,7 +15,7 @@
                                 |
                                 v
       [3] Stage B: Per-Target Backward-Sliced Z3 QF_FP/QF_BV + MPFR
-     (bit-exact witness synthesis, concrete replay, witness minimization)
+     (concrete witnesses, CPU replay, heuristic simplification)
                                 |
                +----------------+----------------+
                |                                 |
@@ -44,18 +44,20 @@ All three frontends lower into a compact, immutable SSA graph (`src/fpcert/numir
 
 ## 2. Stage A: Fast Abstract Interpretation
 
-`abstract_interp.py` executes a linear-time pass (typically `< 5 ms` per kernel) using a product abstract domain:
+`abstract_interp.py` executes an abstract interpretation pass using a product abstract domain:
 1. Extended real interval `[lo, hi]`
 2. 9-bit IEEE-754 special-value bitmask `{+0, -0, +sub, -sub, +fin, -fin, +inf, -inf, NaN}`
 3. Subnormal FTZ tracking and exact integer intervals `[ilo, ihi]`
 4. Guard and `SELECT` predicate refinement (`setp`/`selp`/`cmpf`/`@%p bra`)
 5. Zero-provenance tracking (`zero_sources`) to avoid false alarms on properly guarded zero blocks (`SFValue != 0.0f ? rcp(SFValue) : 0.0f`)
 
+`scan-wheel` ranks suspect kernels and sends up to 30 to Stage B by default. `scan-ir` can run Stage B independently of the Stage A result. `verify-ir` checks the requested property directly on both parsed functions. Input bounds use node IDs, which must match the intended loads in each file.
+
 Stage A emits structured `HazardFinding` cones (`ZERO_DIV_OR_RCP_INF`, `UNEXPECTED_NAN`, `SILENT_SATURATION_CORRUPTION`, `SHIFT_UB`, `CATASTROPHIC_CANCELLATION`) that prioritize Stage B queries. Zero-dependency installations (`pip install -e .`) run Stage A via `fpcert scan-ir --stage-a-only`.
 
 ---
 
-## 3. Stage B: Backward-Sliced Z3 `QF_FP` / `QF_BV` + MPFR-200
+## 3. Stage B: Backward-Sliced Z3 `QF_FP` / `QF_BV` + selective MPFR
 
 `smt_encoder.py` and `witness_minimizer.py` verify five safety properties over each suspicious target cone:
 
@@ -65,14 +67,14 @@ Stage A emits structured `HazardFinding` cones (`ZERO_DIV_OR_RCP_INF`, `UNEXPECT
 | `NO_ZERO_DIV_OR_RCP_INF` | Division or reciprocal denominator evaluates to `+/-0.0` (or subnormal under `.ftz`). |
 | `NO_SILENT_SATURATION_CORRUPTION` | A `NaN` or overflowed value is silently converted into a finite value (e.g. `NaN -> +6.0` in `cvt.rn.satfinite.e2m1x2.f32`, or `maxnum(NaN, -448.0) -> -448.0` feeding FP8). |
 | `NO_SHIFT_UB` | An integer shift amount falls outside `[0, bitwidth - 1]` (undefined behavior in C/C++/CUDA and poison value in LLVM IR; PTX shifts clamp in hardware and are checked against C/CUDA source semantics). |
-| `NO_CATASTROPHIC_CANCELLATION` | Finite normal input causes severe precision loss verified against an independent 200-bit MPFR (`gmpy2`) oracle (e.g. `log(1 + exp(x))` or `fma(h, tanh(h), h)` collapsing to `0.0` in the negative tail). |
+| `NO_CATASTROPHIC_CANCELLATION` | Finite normal input causes severe precision loss verified against an independent 400-bit MPFR (`gmpy2`) oracle (e.g. `log(1 + exp(x))` or `fma(h, tanh(h), h)` collapsing to `0.0` in the negative tail). |
 
 Key design invariants and soundness boundaries in Stage B:
 - **Per-target backward cone slicing (`slice_function_to_roots`):** Isolates the transitive backward data-flow and path-predicate cone of each target node, preventing large pointer-arithmetic functions from stalling Z3.
 - **Finite float-bit input contract (enabled by default; `--allow-raw-bit-nan` to disable):** Untyped `ld.global.b16`/`b32`/`b64` loads whose sole consumers are float `BITCAST` or lane-unpack ops are constrained to finite IEEE-754 bit patterns. Loads also consumed by integer ops, bitmasks, or packed FP8/FP4 casts remain unconstrained. In `verify-ir`, differential comparisons intersect the inferred finite load sets across `orig` and `patched` by address provenance so both sides are checked over the exact same input domain.
 - **Model assumptions and fail-closed boundaries:**
   - *Unknown / unmodeled opcodes:* Nodes whose semantics are not modeled fail closed (returning `UNKNOWN` rather than `UNSAT` when reachable in the target cone).
-  - *Approximate and transcendental instructions:* `fp.sqrt` is native in SMT-LIB FP; transcendental ops (`exp`, `log`, `tanh`, `erf`) and `.approx` PTX ops (`rcp.approx`, `ex2.approx`, `lg2.approx`, `rsqrt.approx`) are modeled via piecewise/rational encodings or explicit error bounds, and every SAT witness is replayed concretely against IEEE/MPFR-200 (`eval_concrete_ieee` + `eval_mpfr200`). Replay uses modeled IEEE semantics rather than executing on GPU hardware.
+  - *Approximate and transcendental instructions:* `fp.sqrt` is native in SMT-LIB FP; transcendental ops (`exp`, `log`, `tanh`, `erf`) and `.approx` PTX ops (`rcp.approx`, `ex2.approx`, `lg2.approx`, `rsqrt.approx`) are modeled via piecewise/rational encodings or explicit error bounds, and candidate witnesses are replayed with `eval_concrete_ieee` on CPU. The FMA path uses a 200-bit MPFR context. Cancellation checks can also use `eval_mpfr200`, which uses a 400-bit context. Other witnesses can have a null MPFR reference.
   - *Loops and CFG:* Analysis operates on straight-line and finite-unrolled SSA slices; loop-carried values without unrolling are over-approximated as fresh symbolic inputs. Consequently, `UNSAT` / `PATCH_VERIFIED_FIX` is relative to the extracted NumIR slice and explicit input contracts (`--bound`, `--allow-neginf`, finite float-bit contract).
 
 ---
@@ -101,4 +103,4 @@ When Stage B proves `UNSAT` on a patched kernel, `lean_cert_emitter.py` inspects
 `fpcert verify-ir` compares whole-kernel register usage between `orig` and `patched`:
 - **PTX virtual declarations:** Parses `.reg .f32/.b32/.b64/.pred ...` counts directly from `.ptx` files (`register_delta`).
 - **Physical `ptxas -v` logs (user-supplied):** When `--orig-ptxas-v` and `--patched-ptxas-v` are provided (`fpcert` parses these logs and does not invoke `ptxas` itself), physical `Used N registers` (`regs_delta`), `spill stores` (`spill_stores_delta`), `spill loads` (`spill_loads_delta`), and `stack frame` (`stack_frame_delta`) take precedence over virtual `.reg` declarations.
-- **Hot attention/GEMM gating:** Kernels identified as attention/GEMM (by `--kernel-category attention|gemm` or name/path patterns) fail closed with `REGISTER_PRESSURE_UNVERIFIED` when physical `ptxas -v` logs are absent, and raise `REGISTER_PRESSURE_RISK` (`requires_mandatory_human_review = true`) when physical registers, spills, or stack-frame bytes increase (or when virtual registers increase and no `ptxas -v` logs override them). Foreign callee spills inside `ptxas -v` logs raise `CALLEE_SPILLS_PRESENT`.
+- **Hot attention/GEMM gating:** Kernels identified as attention/GEMM (by `--kernel-category attention|gemm` or name/path patterns) report `REGISTER_PRESSURE_UNVERIFIED` when physical `ptxas -v` logs are absent, and raise `REGISTER_PRESSURE_RISK` (`requires_mandatory_human_review = true`) when physical registers, spills, or stack-frame bytes increase (or when virtual registers increase and no `ptxas -v` logs override them). Register warnings and optional Python API clean-domain equivalence results are separate from the property verdict. Foreign callee spills inside `ptxas -v` logs raise `CALLEE_SPILLS_PRESENT`.

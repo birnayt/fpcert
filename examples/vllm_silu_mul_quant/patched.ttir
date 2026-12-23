@@ -3,8 +3,6 @@ module {
     %c0 = arith.constant 0 : i32
     %c448 = arith.constant 4.480000e+02 : f32
     %cn448 = arith.constant -4.480000e+02 : f32
-    %cmax16 = arith.constant 6.550400e+04 : f32
-    %cnmax16 = arith.constant -6.550400e+04 : f32
     %eps = arith.constant 1.000000e-12 : f32
     %px = tt.addptr %x_ptr, %c0 : !tt.ptr<f16>, i32
     %py = tt.addptr %y_ptr, %c0 : !tt.ptr<f16>, i32
@@ -14,6 +12,8 @@ module {
     %xf = arith.extf %x16 : f16 to f32
     %yf = arith.extf %y16 : f16 to f32
     %prod = arith.mulf %xf, %yf : f32
+    %cmax16 = arith.constant 6.550400e+04 : f32
+    %cnmax16 = arith.constant -6.550400e+04 : f32
     %p1 = arith.maximumf %prod, %cnmax16 : f32
     %p2 = arith.minimumf %p1, %cmax16 : f32
     %down = arith.truncf %p2 : f32 to f16

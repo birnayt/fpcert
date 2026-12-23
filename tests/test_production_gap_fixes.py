@@ -165,6 +165,41 @@ class TestV310ProductionGapFixes(unittest.TestCase):
         self.assertAlmostEqual(env_neg[fn.outputs[0]], -3.5, places=6)
         self.assertAlmostEqual(env_pos[fn.outputs[0]], 3.5, places=6)
 
+    def test_vllm_quickstart_bounds_cover_both_inputs_on_both_sides(self):
+        # The TTIR loader numbers nodes in source order. Moving patch-only
+        # constants before the loads used to silently drop both patched bounds.
+        folder = EXAMPLES_DIR / "vllm_silu_mul_quant"
+        orig, patched = [parse_ir_file(str(folder / name)).functions[0]
+                         for name in ("orig.ttir", "patched.ttir")]
+        bounds = {"load_8": (1.0, 500.0), "load_9": (1.0, 500.0)}
+        for fn in (orig, patched):
+            self.assertEqual([n.id for n in fn.nodes if n.op == NumOp.LOAD], list(bounds))
+        prop = "NO_SILENT_SATURATION_CORRUPTION"
+        result = verify_orig_vs_patched_ir(orig, patched, property_name=prop, input_bounds=bounds)
+        self.assertEqual(result["verdict"], "PATCH_VERIFIED_FIX")
+        witness = result["fixed_properties"][0]["orig_witness"]
+        for name, (lo, hi) in bounds.items():
+            self.assertTrue(lo <= witness[name] <= hi)
+        # When both inputs are small the original multiplication cannot overflow.
+        small = {key: (1.0, 2.0) for key in bounds}
+        self.assertEqual(verify_property_smt(orig, prop, input_bounds=small).status, "UNSAT")
+
+    def test_fp4_reduced_model_distinguishes_zero_scale_from_zero_maximum(self):
+        path = EXAMPLES_DIR / "trtllm_fp4_converter" / "patched.ptx"
+        model = path.read_text()
+        guard = "setp.ne.f32 %p1, %f9,"
+        self.assertIn(guard, model)
+        by_max = model.replace(guard, "setp.ne.f32 %p1, %f5,")
+        # A nonzero neighbor makes the maximum positive, but the scale
+        # rounds to zero in E4M3. Observe the conversion, before packing.
+        for text, expected in ((model, 0.0), (by_max, 6.0)):
+            fn = parse_ptx(text).functions[0]
+            vals, _ = eval_concrete_ieee(fn, {"ld_1": 0.0, "ld_2": 1.0},
+                                         cross_lane_vals={"shfl_1": 2.0**-10})
+            self.assertGreater(vals["max_1"], 0.0)
+            self.assertEqual(vals["cvt_1"], 0.0)
+            self.assertEqual(vals["cvt_3"], expected)
+
     def test_gap07_and_gap08_maxnum_nan_swallow_and_scaled_floor_lean_cert(self):
         orig_p = EXAMPLES_DIR / "vllm_silu_mul_quant" / "orig.ttir"
         pat_p = EXAMPLES_DIR / "vllm_silu_mul_quant" / "patched.ttir"

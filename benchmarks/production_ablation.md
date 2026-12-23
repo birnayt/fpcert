@@ -1,18 +1,21 @@
-# Production IR Corpus Ablation (270 Real GPU IR Units)
+# Development results on 270 compiled GPU IR units
 
-This document summarizes an apples-to-apples ablation across three development iterations of `fpcert` (leading up to release `0.1.0`) measured on the same fixed corpus of **270 compiled GPU IR units** extracted from production inference and training kernels (zero synthetic lit fixtures):
+This document compares three development iterations of `fpcert` (leading up to release `0.1.0`) measured on the same fixed corpus of **270 compiled GPU IR units** extracted from production inference and training kernels (zero synthetic lit fixtures):
 
 - **129 Triton `.ttir` units** compiled offline to MLIR for `sm_90` and `gfx942`
 - **81 CUDA C++ `.ptx` units** compiled with `nvcc`
 - **60 Triton-lowered `.sm90.ptx` units** (compiled PTX lowerings of a subset of the Triton kernels above)
 
-All runs were executed under identical per-target Z3 timeouts and identical safety property sets. Note that because the corpus spans third-party repositories at pinned commits and some findings remain under coordinated disclosure or are duplicates, this file reports aggregate precision and engineering metrics while five standalone public examples are bundled directly under `examples/`.
+All runs were executed under identical per-target Z3 timeouts and identical safety property sets. Note that because the corpus spans third-party repositories at pinned commits and some findings remain under coordinated disclosure or are duplicates, this file reports aggregate precision and engineering metrics while five reduced public examples are bundled directly under `examples/`.
+
+Several features and input assumptions changed together. These snapshots cannot establish the isolated effect of one change. The full corpus, per-target labels and runnable historical versions are unavailable here. The JSON file reports aggregates. The example commands reproduce selected mechanisms only.
 
 ## Summary Table
 
 | Metric | Iteration 1 (baseline) | Iteration 2 (cone slicing) | Iteration 3 (`fpcert 0.1.0`) |
 |---|---:|---:|---:|
-| PTX Stage B resolved | `0 / 147` (`0.0%`) | `141 / 141` (`100%`) | `141 / 141` (`100%`) |
+| PTX Stage B resolved | `0 / 147` (`0.0%`) | `141 / 147` (`95.9%`) | `141 / 147` (`95.9%`) |
+| Excluded before Stage B (unmodeled ops) | 0 | 6 | 6 |
 | PTX `SIGKILL` timeouts | `64` | `0` | `0` |
 | `OverflowError` crashes | `3` | `0` | `0` |
 | `Z3Exception` errors | `1` | `1` | `0` |
@@ -21,13 +24,15 @@ All runs were executed under identical per-target Z3 timeouts and identical safe
 | Triton `.ptx` genuine / total SAT | `0 / 0` (not resolved) | `0 / 10` (`0.0%` precision, `100%` FP) | **`0 / 6` (`0.0%` precision, `100%` FP)** |
 | Triton `.ptx` raw-bit `NaN` FPs (subset of above) | `0` (not resolved) | `8` | **`0`** |
 | **Overall genuine / total SAT** | `0 / 21` (`0.0%`) | `10 / 39` (`25.6%`) | **`17 / 28` (`60.7%`)** |
-| **Overall false-positive rate** | `100.0%` | `74.4%` | **`39.3%`** |
+| **False alerts / total SAT** | `21 / 21` (`100.0%`) | `29 / 39` (`74.4%`) | **`11 / 28` (`39.3%`)** |
 | **Known-target rediscovery (5 target bug classes)** | `0 / 5` | `3 / 5` | **`5 / 5`** |
 
-## What Drove Each Jump
+The PTX denominator includes all 147 original targets, even when six were excluded before solving. Targets, IR units and SAT alerts count different things. The **false discovery proportion** uses all SAT alerts as its denominator. A false-positive rate would require the number of true negatives. Recall would require an audit of missed bugs. Neither is available.
+
+## Changes between iterations
 
 ### Iteration 1 -> Iteration 2: Solving Production PTX Scaling and Cancellation Noise
-1. **Per-target backward cone slicing (`slice_function_to_roots`):** Production PTX functions contain hundreds of unrelated pointer-arithmetic, address-calculation, and warp-coordination instructions. In Iteration 1, across 147 PTX targets, `64` timed out with `SIGKILL`, `3` crashed with `OverflowError`, `1` raised `Z3Exception`, and `79` returned `UNKNOWN` without resolving. Slicing each Z3 query to the transitive backward cone of a single hazardous target eliminated all `64` `SIGKILL` timeouts and resolved all `141 / 141` modeled PTX targets (`6` targets with unmodeled ops were filtered out prior to Stage B in Iterations 2 and 3).
+1. **Per-target backward cone slicing (`slice_function_to_roots`):** Production PTX functions contain hundreds of unrelated pointer-arithmetic, address-calculation, and warp-coordination instructions. In Iteration 1, across 147 PTX targets, `64` timed out with `SIGKILL`, `3` crashed with `OverflowError`, `1` raised `Z3Exception`, and `79` returned `UNKNOWN` without resolving. Iterations 2 and 3 used per-target slicing and recorded zero SIGKILL timeouts. They resolved 141 of 147 original PTX targets and excluded six with unmodeled operations.
 2. **Safe concrete integer coercion (`_safe_int`):** Prevented Python `OverflowError` on `+/-inf` and `NaN` bit-conversions during concrete witness replay (`3` -> `0` crashes).
 3. **Log-gated cancellation detection + Pattern C (`fma(h, tanh(h), h)`):** Restricted `1 + exp(x)` cancellation alarms to nodes actually feeding `LOG`/`LOG2` (eliminating false alarms on clean sigmoids) while adding Pattern C detection for factored `fma(h, tanh(h), h)` negative-tail collapse.
 
@@ -51,10 +56,10 @@ Notably, Triton-lowered `.sm90.ptx` still has `0 / 6` genuine findings (`100%` F
 
 ## Bundled Public Examples vs. Corpus Results
 
-The 17 genuine findings in Iteration 3 include issues already reported publicly as well as findings under coordinated disclosure or duplicates of upstream issues. Four GPU examples from our public upstream PRs plus one x64 CPU LLVM IR example (`uxlfoundation/oneDNN#6896`, outside the GPU-only 270-unit corpus) are bundled directly under `examples/` for immediate reproduction with `fpcert verify-ir`:
+The 17 genuine findings in Iteration 3 include issues already reported publicly as well as findings under coordinated disclosure or duplicates of upstream issues. Four reduced GPU examples inspired by public upstream PRs plus one x64 CPU LLVM IR example (`uxlfoundation/oneDNN#6896`, outside the GPU-only 270-unit corpus) are bundled directly under `examples/` for immediate reproduction with `fpcert verify-ir`:
 
-- `examples/trtllm_fp4_converter/` (`NVIDIA/TensorRT-LLM#24462`, PTX)
-- `examples/vllm_silu_mul_quant/` (`vllm-project/vllm#76940`, Triton `.ttir`)
-- `examples/sglang_hash_topk/` (`sgl-project/sglang#60334`, Triton `.ttir`)
+- `examples/trtllm_fp4_converter/` (`NVIDIA/TensorRT-LLM#24462`, PTX, stronger post-narrowing guard, noncanonical zero-block payload)
+- `examples/vllm_silu_mul_quant/` (`vllm-project/vllm#76940`, scalar FP16 TTIR model)
+- `examples/sglang_hash_topk/` (`sgl-project/sglang#60334`, scalar TTIR model with a simplified patch)
 - `examples/transformer_engine_lse/` (`NVIDIA/TransformerEngine#4180`, PTX + `ptxas -v`)
 - `examples/onednn_gelu_erf/` (`uxlfoundation/oneDNN#6896`, x64 LLVM `.ll`, outside the GPU corpus)
