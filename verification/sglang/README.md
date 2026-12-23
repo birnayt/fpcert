@@ -6,7 +6,7 @@ The CPU fixture finds `0xc1880000` (−17). The GPU harness feeds that value to 
 
 ## Observations
 
-RTX 5090, PyTorch 2.7.1+cu128, Triton 3.3.1, FP32 inputs, eight routed experts, no shared experts, routing scale 1. Each revision ran twice on the same ten synthetic rows. Both launches had identical weights and expert IDs within each revision. The ten rows are regression cases, not a population sample.
+RTX 5090, PyTorch 2.7.1+cu128, Triton 3.3.1, FP32 inputs, eight routed experts, no shared experts, routing scale 1. Each revision ran twice on the same ten synthetic rows. Both launches had identical weights and expert IDs within each revision. A [second RTX 5090](gpu-second.json) with driver 595.99.02 reproduced both normalized TTIR modules, all expert IDs and all 160 weight words from driver 610.57.04. Both cubin hashes differed. The ten synthetic rows provide regression coverage only.
 
 | Eight selected logits | Base weights | Patched weight per lane | Patched sum |
 | --- | --- | --- | --- |
@@ -20,12 +20,12 @@ All ten patched rows had finite nonnegative outputs. Eight had mass within `10�
 
 ## What the proof checks
 
-1. [Two captured TTIR modules](patch.ttir) have their source locations stripped. [capture.py](capture.py) quotes every line and the recorded words into Lean. The small Lean decoder checks the masks, reduction, denominator, broadcast, division, selection and stored value at the pinned SSA positions. It accepts only the two known normalization patterns. The data boundary starts at the post-mask scores `%24` and `%34`. The decoder trusts well-formed SSA, the external quotation, and the mapping of TTIR operations to the listed semantics.
+1. [Two captured TTIR modules](patch.ttir) have their source locations stripped. [capture.py](capture.py) quotes every line and the recorded words into Lean. The small Lean decoder checks the masks, reduction, denominator, broadcast, division, selection and stored value at the pinned SSA positions. It accepts only the two known normalization patterns. A separate decoder and register interpreter cover the active lane from the loaded logit to the score. Lean checks eight base assignments and eighteen patch assignments against the two formulas. For a nonpositive logit with a rounded sum of one and the stated elementary identities, the base score collapses to zero and the patch score simplifies to exp(x/2). This conditional result permits underflow in exp(x/2). The decoder trusts well-formed SSA, the external quotation, and the mapping of TTIR operations to the listed semantics.
 2. For arbitrary implementations of reduction, addition and division, the decoded slices compute `xᵢ / S` and `xᵢ / (S + ε)` respectively. Each operation is a parameter. This preserves the operation structure without assuming floating-point associativity.
 3. In an exact interpretation, scores are nonnegative integers in units of `2⁻¹⁴⁹`. Fractions are numerator-denominator pairs. Lean checks the rounding interval for `ε = 0x1e3ce508`, the zero-row outcomes, a positive patched denominator, and total mass `S/(S+ε)`. The mass deficit is at most `10⁻⁵` exactly when `S ≥ 99999 ε`. Intermediate FP32 rounding is outside that theorem.
 4. A separate theorem checks the stored GPU output words with integer arithmetic. It checks which rows are all NaN on the base, all patched rows for nonnegative finite outputs, three exact patched rows, and the ten mass tests. The proof assumes the recorded bits. It does not authenticate the device or derive those bits from PTX.
 
-The SMT check uses the [reduced scalar fixture](../../examples/sglang_hash_topk/). It supplies the witness. The theorem covers the normalization slice of the actual Triton specialization. Logits-to-score transcendental functions, general MLIR semantics, machine-code lowering, the scalar SMT result, memory accesses and end-to-end equivalence remain outside the proof.
+The SMT check uses the [reduced scalar fixture](../../examples/sglang_hash_topk/). It supplies the witness. The theorem covers the normalization slice of the actual Triton specialization. Correctness of the parameterized transcendental and rounding operations, general MLIR semantics, machine-code lowering, the scalar SMT result, memory accesses and end-to-end equivalence remain outside the proof.
 
 ## Reproduce
 
@@ -51,7 +51,7 @@ python verification/sglang/controls.py "$tmp/sglang"
 python verification/sglang/replay.py "$tmp/sglang"
 ```
 
-The controls mutate the witness, the −100 row, proof bytes and manifest. They also recompile a modified quotation in which the divisor bypasses the epsilon. Lean must establish that the decoder rejects the modified slice.
+The controls mutate the witness, the −100 row, proof bytes and manifest. They also recompile a modified quotation in which the divisor bypasses the epsilon. A second mutation changes the half-logit multiply to a multiply by one. Lean must establish that the respective decoders reject both changes.
 
 ### New GPU run
 

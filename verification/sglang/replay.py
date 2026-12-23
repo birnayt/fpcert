@@ -12,8 +12,9 @@ from gpu import check, require
 
 HERE = Path(__file__).resolve().parent
 THEOREMS = ["SGL." + name for name in
-            ("base_refines", "patch_refines", "epsilon_rounding", "base_zero", "patch_zero", "mass", "deficit_bound", "observations")]
-PINNED = {"Captured.lean", "Router.lean", "gpu.json", "base.ttir", "patch.ttir", "orig.ttir",
+            ("base_refines", "patch_refines", "epsilon_rounding", "base_zero", "patch_zero", "mass", "deficit_bound", "observations",
+             "score_base", "score_patch", "rounded_tail")]
+PINNED = {"Captured.lean", "Router.lean", "gpu.json", "gpu-second.json", "base.ttir", "patch.ttir", "orig.ttir",
           "patched.ttir", "router.ndjson", "axioms.txt"}
 
 
@@ -62,7 +63,21 @@ def validate(folder):
     data = json.loads((folder / "gpu.json").read_text())
     for name in ("base", "patch"):
         require(sha(folder / (name + ".ttir")) == data[name]["ttir_sha256"], "TTIR mismatch")
-    stats = check(data, json.loads((folder / "differential.json").read_text()))
+    diff = json.loads((folder / "differential.json").read_text())
+    require(diff["orig_ir_sha256"] == "bb1306ad950a99cb48cd9345343b067ea10ad60e113f15392579acd437dddce7"
+            and diff["patched_ir_sha256"] == "7db68c240e6b042c7d13888d1ab0f357f04cda0f53703d723d306ebeee1318ec",
+            "Wrong NumIR identity")
+    orig, = diff["orig_results"]
+    patched, = diff["patched_results"]
+    require(orig["witness_hex"] == {"load_6": "0xc1880000"} and orig["observed_output"] == "nan"
+            and orig["property_name"] == patched["property_name"] == "NO_UNEXPECTED_NAN"
+            and patched["status"] == "UNSAT" and not diff["replay_contradictions"], "Scalar verdict changed")
+    stats = check(data, diff)
+    second = json.loads((folder / "gpu-second.json").read_text())
+    require(check(second, diff) == stats, "Second capture differs")
+    for name in ("base", "patch"):
+        for key in ("bits", "ids", "ttir_sha256"):
+            require(second[name][key] == data[name][key], f"Second {name} differs in {key}")
     report = json.loads((folder / "report.json").read_text())
     require(report["rows"] == stats and report["theorems"] == THEOREMS, "Report mismatch")
     return stats

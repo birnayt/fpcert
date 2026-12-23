@@ -68,6 +68,7 @@ def main():
         shutil.copyfile(CASE / f, out / f)
     for f in ("gpu.json", "base.ttir", "patch.ttir"):
         shutil.copyfile(args.capture / f, out / f)
+    shutil.copyfile(HERE / "gpu-second.json", out / "gpu-second.json")
     data = json.loads((out / "gpu.json").read_text())
     for name in ("base", "patch"):
         require(sha(out / (name + ".ttir")) == data[name]["ttir_sha256"], "Capture digest mismatch")
@@ -79,7 +80,7 @@ def main():
     report = {"fpcert": run("git", "rev-parse", "HEAD").decode().strip(),
               "lean": run("lean", "--version").decode().strip(), "rows": stats, "theorems": THEOREMS,
               "check": result, "deny_all_axioms": "rejected",
-              "scope": "two pinned TTIR normalization slices, exact mass and recorded binary32 words"}
+              "scope": "two pinned TTIR score and normalization slices, exact mass and recorded binary32 words"}
     (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     (out / "SHA256SUMS").write_text("".join(f"{sha(p)}  {p.name}\n" for p in sorted(out.iterdir())))
 
