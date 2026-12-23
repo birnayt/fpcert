@@ -373,18 +373,24 @@ def _refine_env_for_guard(
             new_env[b_id] = AbsVal(dtype=b_val.dtype, specs=SpecFlags.POS_ZERO, lo=0.0, hi=0.0, ilo=0, ihi=0)
         return new_env
 
-    # Case 2: comparison against +-inf (`a != -inf`, `a != +inf`)
+    # Case 2: comparison against +-inf (`a != -inf`, `a != +inf`, `a > -inf`, `a < +inf`, and symmetric forms)
+    def _strip_inf(target_id: str, target_val: AbsVal, is_neg_inf: bool) -> Dict[str, AbsVal]:
+        inf_flag = SpecFlags.NEG_INF if is_neg_inf else SpecFlags.POS_INF
+        sp = target_val.specs & ~inf_flag
+        new_lo = -format_max_finite(target_val.dtype.value) if (is_neg_inf and math.isinf(target_val.lo)) else target_val.lo
+        new_hi = format_max_finite(target_val.dtype.value) if ((not is_neg_inf) and math.isinf(target_val.hi)) else target_val.hi
+        new_env[target_id] = AbsVal(
+            dtype=target_val.dtype, specs=sp, lo=new_lo, hi=new_hi,
+            ilo=target_val.ilo, ihi=target_val.ihi, zero_sources=target_val.zero_sources,
+        )
+        return new_env
+
     if math.isinf(b_val.lo) and b_val.lo == b_val.hi:
-        if eff_op == NumOp.CMP_NE:
-            inf_flag = SpecFlags.NEG_INF if b_val.lo < 0 else SpecFlags.POS_INF
-            sp = a_val.specs & ~inf_flag
-            new_lo = -format_max_finite(a_val.dtype.value) if (b_val.lo < 0 and math.isinf(a_val.lo)) else a_val.lo
-            new_hi = format_max_finite(a_val.dtype.value) if (b_val.lo > 0 and math.isinf(a_val.hi)) else a_val.hi
-            new_env[a_id] = AbsVal(
-                dtype=a_val.dtype, specs=sp, lo=new_lo, hi=new_hi,
-                ilo=a_val.ilo, ihi=a_val.ihi, zero_sources=a_val.zero_sources,
-            )
-            return new_env
+        if eff_op == NumOp.CMP_NE or (b_val.lo < 0 and eff_op == NumOp.CMP_GT) or (b_val.lo > 0 and eff_op == NumOp.CMP_LT):
+            return _strip_inf(a_id, a_val, is_neg_inf=(b_val.lo < 0))
+    if math.isinf(a_val.lo) and a_val.lo == a_val.hi:
+        if eff_op == NumOp.CMP_NE or (a_val.lo < 0 and eff_op == NumOp.CMP_LT) or (a_val.lo > 0 and eff_op == NumOp.CMP_GT):
+            return _strip_inf(b_id, b_val, is_neg_inf=(a_val.lo < 0))
 
     # Case 3: constant bound comparison (`a < c`, `a <= c`, `a >= c`, `a > c`, `a != c`)
     if b_val.lo == b_val.hi and math.isfinite(b_val.lo):
@@ -813,7 +819,10 @@ def _eval_node(
         if (a.may_be_inf and b.specs & (SpecFlags.FIN | SpecFlags.SUB | SpecFlags.INF)) or (
             b.may_be_inf and a.specs & (SpecFlags.FIN | SpecFlags.SUB | SpecFlags.INF)
         ):
-            sp |= SpecFlags.INF
+            if (a.may_be_pos and b.may_be_pos) or (a.may_be_neg and b.may_be_neg):
+                sp |= SpecFlags.POS_INF
+            if (a.may_be_pos and b.may_be_neg) or (a.may_be_neg and b.may_be_pos):
+                sp |= SpecFlags.NEG_INF
 
         # Track zero_sources when multiplying by a non-zero finite constant/scale
         zs: FrozenSet[str] = frozenset()
@@ -824,7 +833,7 @@ def _eval_node(
         elif a.zero_sources and b.zero_sources:
             zs = a.zero_sources | b.zero_sources
 
-        # Interval product when both finite; always preserve lo >= 0 for product of two nonnegatives
+        # Interval product when both finite; preserve exact sign bounds when multiplying by signed constants (e.g. log2(e))
         lo, hi = -math.inf, math.inf
         if all(math.isfinite(x) for x in (a.lo, a.hi, b.lo, b.hi)):
             prods = (a.lo * b.lo, a.lo * b.hi, a.hi * b.lo, a.hi * b.hi)
@@ -834,8 +843,15 @@ def _eval_node(
                 sp &= ~SpecFlags.SUB
             elif hi <= -min_norm:
                 sp &= ~SpecFlags.SUB
-        elif not a.may_be_neg and not b.may_be_neg:
-            lo = 0.0
+        else:
+            if (not a.may_be_neg and not b.may_be_neg) or (not a.may_be_pos and not b.may_be_pos):
+                lo = 0.0
+            if (not a.may_be_pos and not b.may_be_neg) or (not a.may_be_neg and not b.may_be_pos):
+                hi = 0.0
+                if (a.hi == -math.inf and b.lo > 0.0) or (b.hi == -math.inf and a.lo > 0.0):
+                    hi = -math.inf
+                elif (a.lo == math.inf and b.hi < 0.0) or (b.lo == math.inf and a.hi < 0.0):
+                    hi = -math.inf
         # Also if multiplying a positive finite value without SUB by another positive normal (no SUB)
         if not a.may_be_subnormal and not b.may_be_subnormal and not a.may_be_zero and not b.may_be_zero:
             if a.lo >= 1.0 or b.lo >= 1.0 or (a.lo > 0 and b.lo > 0 and a.lo * b.lo >= format_min_normal(node.dtype.value)):
@@ -917,12 +933,27 @@ def _eval_node(
                     details={"lhs": node.args[0], "rhs": node.args[1]},
                 ))
 
-        lo = a.lo + b_eff.lo if (math.isfinite(a.lo) and math.isfinite(b_eff.lo)) else -math.inf
-        hi = a.hi + b_eff.hi if (math.isfinite(a.hi) and math.isfinite(b_eff.hi)) else math.inf
-        # Exact softmax invariant: `x - reduce_max(x) <= 0.0` whenever not NaN!
+        if math.isfinite(a.lo) and math.isfinite(b_eff.lo):
+            lo = a.lo + b_eff.lo
+        elif (a.lo == math.inf and b_eff.lo > -math.inf) or (b_eff.lo == math.inf and a.lo > -math.inf):
+            lo = math.inf
+        else:
+            lo = -math.inf
+
+        if math.isfinite(a.hi) and math.isfinite(b_eff.hi):
+            hi = a.hi + b_eff.hi
+        elif (a.hi == -math.inf and b_eff.hi < math.inf) or (b_eff.hi == -math.inf and a.hi < math.inf):
+            hi = -math.inf
+        else:
+            hi = math.inf
+
+        # Exact softmax / online-max invariant: `x - reduce_max(x) <= 0.0` and `x - max(x, y) <= 0.0` whenever not NaN!
         if op == NumOp.SUB and len(node.args) >= 2:
             rhs_node = nmap.get(node.args[1])
-            if rhs_node is not None and rhs_node.op == NumOp.REDUCE_MAX and rhs_node.args and rhs_node.args[0] == node.args[0]:
+            if rhs_node is not None and (
+                (rhs_node.op == NumOp.REDUCE_MAX and rhs_node.args and rhs_node.args[0] == node.args[0])
+                or (rhs_node.op == NumOp.MAX and node.args[0] in rhs_node.args)
+            ):
                 hi = min(hi, 0.0)
         if hi > 0:
             sp |= SpecFlags.POS_FIN
@@ -1206,7 +1237,7 @@ def _eval_node(
         t_env = _refine_env_for_guard(local_env, nmap, PathGuard(pred_id=cond_id, expected_truth=True))
         f_env = _refine_env_for_guard(local_env, nmap, PathGuard(pred_id=cond_id, expected_truth=False))
 
-        def _reeval_slice(root_bid: str, benv: Dict[str, AbsVal], max_hops: int = 24) -> Tuple[AbsVal, List[str]]:
+        def _reeval_slice(root_bid: str, benv: Dict[str, AbsVal], max_hops: int = 256) -> Tuple[AbsVal, List[str]]:
             if root_bid not in nmap:
                 return benv.get(root_bid, _absval_input_finite(node.dtype, root_bid)), []
             seen = set()
@@ -1247,12 +1278,29 @@ def _eval_node(
         t_val, t_topo = _reeval_slice(t_id, t_env)
         f_val, f_topo = _reeval_slice(f_id, f_env)
 
+        def _is_shielded_by_select(nid: str, arm_set: Set[str]) -> bool:
+            """Return True iff every consumer of `nid` stays inside `arm_set | {node.id}`."""
+            allowed = arm_set | {node.id}
+            for consumer in fn.nodes:
+                if nid in consumer.args and consumer.id not in allowed:
+                    return False
+            return True
+
         def _reconcile_arm(arm_id: str, arm_val: AbsVal, arm_topo: List[str]) -> None:
             arm_set = set(arm_topo) | {arm_id}
             if not arm_val.may_be_inf and not arm_val.may_be_nan:
                 hazards[:] = [
                     h for h in hazards
-                    if not (h.node_id in arm_set and h.hazard_kind in ("ZERO_DIV_OR_RCP_INF", "UNEXPECTED_NAN"))
+                    if not (
+                        h.node_id in arm_set
+                        and (
+                            h.hazard_kind in ("ZERO_DIV_OR_RCP_INF", "UNEXPECTED_NAN")
+                            or (
+                                h.hazard_kind == "MASKED_REDUCTION_NAN"
+                                and _is_shielded_by_select(h.node_id, arm_set)
+                            )
+                        )
+                    )
                 ]
             elif arm_val.zero_only_from_narrow_underflow:
                 updated: List[HazardFinding] = []

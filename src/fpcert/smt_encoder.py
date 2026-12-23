@@ -1543,60 +1543,65 @@ def _encode_function_to_z3(
                     and not allow_raw_bit_nan
                     and not node.flags.truncated_cone_input
                     and not (shared_inputs and node.id in shared_inputs)
-                    # N6: when `node.id in neginf_set`, skip finite bit-load constraint conservatively
-                    # (sound over-approximation for UNSAT; SAT witnesses are still concretely replayed).
-                    and node.id not in neginf_set
                     and node.id in cand_inferred_loads
                     and z3.is_bv(var)
                 ):
                     fl_tag = cand_inferred_loads[node.id]
                     bw = var.size()
+                    allow_ni = node.id in neginf_set
+
+                    def _bv_lane_ok(lane_bv: Any, exp_hi: int, exp_lo: int, exp_all_ones: int, neginf_bits: int) -> Any:
+                        is_fin = z3.Extract(exp_hi, exp_lo, lane_bv) != z3.BitVecVal(exp_all_ones, exp_hi - exp_lo + 1)
+                        if allow_ni:
+                            return z3.Or(is_fin, lane_bv == z3.BitVecVal(neginf_bits, lane_bv.size()))
+                        return is_fin
+
                     if fl_tag == NumType.F32.value and bw == 32:
-                        solver.add(z3.Extract(30, 23, var) != z3.BitVecVal(0xFF, 8))
+                        solver.add(_bv_lane_ok(var, 30, 23, 0xFF, 0xFF800000))
                         inferred_finite_bit_loads_applied[node.id] = fl_tag
                     elif fl_tag == NumType.BF16.value and bw == 16:
-                        solver.add(z3.Extract(14, 7, var) != z3.BitVecVal(0xFF, 8))
+                        solver.add(_bv_lane_ok(var, 14, 7, 0xFF, 0xFF80))
                         inferred_finite_bit_loads_applied[node.id] = fl_tag
                     elif fl_tag == NumType.F16.value and bw == 16:
-                        solver.add(z3.Extract(14, 10, var) != z3.BitVecVal(0x1F, 5))
+                        solver.add(_bv_lane_ok(var, 14, 10, 0x1F, 0xFC00))
                         inferred_finite_bit_loads_applied[node.id] = fl_tag
                     elif fl_tag == NumType.F64.value and bw == 64:
-                        solver.add(z3.Extract(62, 52, var) != z3.BitVecVal(0x7FF, 11))
+                        solver.add(_bv_lane_ok(var, 62, 52, 0x7FF, 0xFFF0000000000000))
                         inferred_finite_bit_loads_applied[node.id] = fl_tag
                     elif fl_tag == "bf16x2" and bw == 32:
                         solver.add(
-                            z3.Extract(14, 7, var) != z3.BitVecVal(0xFF, 8),
-                            z3.Extract(30, 23, var) != z3.BitVecVal(0xFF, 8),
+                            _bv_lane_ok(z3.Extract(15, 0, var), 14, 7, 0xFF, 0xFF80),
+                            _bv_lane_ok(z3.Extract(31, 16, var), 14, 7, 0xFF, 0xFF80),
                         )
                         inferred_finite_bit_loads_applied[node.id] = fl_tag
                     elif fl_tag == "f16x2" and bw == 32:
                         solver.add(
-                            z3.Extract(14, 10, var) != z3.BitVecVal(0x1F, 5),
-                            z3.Extract(30, 26, var) != z3.BitVecVal(0x1F, 5),
+                            _bv_lane_ok(z3.Extract(15, 0, var), 14, 10, 0x1F, 0xFC00),
+                            _bv_lane_ok(z3.Extract(31, 16, var), 14, 10, 0x1F, 0xFC00),
                         )
                         inferred_finite_bit_loads_applied[node.id] = fl_tag
                     elif fl_tag == "bf16_lo" and bw == 32:
-                        solver.add(z3.Extract(14, 7, var) != z3.BitVecVal(0xFF, 8))
+                        solver.add(_bv_lane_ok(z3.Extract(15, 0, var), 14, 7, 0xFF, 0xFF80))
                         inferred_finite_bit_loads_applied[node.id] = fl_tag
                     elif fl_tag == "bf16_hi" and bw == 32:
-                        solver.add(z3.Extract(30, 23, var) != z3.BitVecVal(0xFF, 8))
+                        solver.add(_bv_lane_ok(z3.Extract(31, 16, var), 14, 7, 0xFF, 0xFF80))
                         inferred_finite_bit_loads_applied[node.id] = fl_tag
                     elif fl_tag == "f16_lo" and bw == 32:
-                        solver.add(z3.Extract(14, 10, var) != z3.BitVecVal(0x1F, 5))
+                        solver.add(_bv_lane_ok(z3.Extract(15, 0, var), 14, 10, 0x1F, 0xFC00))
                         inferred_finite_bit_loads_applied[node.id] = fl_tag
                     elif fl_tag == "f16_hi" and bw == 32:
-                        solver.add(z3.Extract(30, 26, var) != z3.BitVecVal(0x1F, 5))
+                        solver.add(_bv_lane_ok(z3.Extract(31, 16, var), 14, 10, 0x1F, 0xFC00))
                         inferred_finite_bit_loads_applied[node.id] = fl_tag
                     elif fl_tag == "f16_lo+bf16_hi" and bw == 32:
                         solver.add(
-                            z3.Extract(14, 10, var) != z3.BitVecVal(0x1F, 5),
-                            z3.Extract(30, 23, var) != z3.BitVecVal(0xFF, 8),
+                            _bv_lane_ok(z3.Extract(15, 0, var), 14, 10, 0x1F, 0xFC00),
+                            _bv_lane_ok(z3.Extract(31, 16, var), 14, 7, 0xFF, 0xFF80),
                         )
                         inferred_finite_bit_loads_applied[node.id] = fl_tag
                     elif fl_tag == "bf16_lo+f16_hi" and bw == 32:
                         solver.add(
-                            z3.Extract(14, 7, var) != z3.BitVecVal(0xFF, 8),
-                            z3.Extract(30, 26, var) != z3.BitVecVal(0x1F, 5),
+                            _bv_lane_ok(z3.Extract(15, 0, var), 14, 7, 0xFF, 0xFF80),
+                            _bv_lane_ok(z3.Extract(31, 16, var), 14, 10, 0x1F, 0xFC00),
                         )
                         inferred_finite_bit_loads_applied[node.id] = fl_tag
             continue

@@ -1619,6 +1619,110 @@ class TestV320RescanPrecisionAndRegPressure(unittest.TestCase):
         self.assertIn("CALLEE_SPILLS_PRESENT", rp_cal["flags"])
         self.assertTrue(rp_cal["requires_mandatory_human_review"])
 
+    def test_allow_neginf_raw_bit_load_constrains_to_finite_or_neginf_and_selp_shields_sub(self):
+        ptx_orig = """
+        .visible .entry masked_step_orig(.param .u64 p_in, .param .u64 p_out) {
+            .reg .u64 %rd<3>;
+            .reg .b32 %r<2>;
+            .reg .f32 %f<10>;
+            ld.param.u64 %rd1, [p_in];
+            ld.param.u64 %rd2, [p_out];
+            ld.global.b32 %r1, [%rd1];
+            mov.b32 %f1, %r1;
+            max.f32 %f2, %f1, 0fFF800000;
+            mov.f32 %f3, 0fFF800000;
+            sub.f32 %f4, %f3, %f2;
+            mul.f32 %f5, %f4, 0f3FB8AA3B;
+            ex2.approx.f32 %f6, %f5;
+            st.global.f32 [%rd2], %f6;
+            ret;
+        }
+        """
+        ptx_patched = """
+        .visible .entry masked_step_patched(.param .u64 p_in, .param .u64 p_out) {
+            .reg .u64 %rd<3>;
+            .reg .b32 %r<2>;
+            .reg .pred %p<2>;
+            .reg .f32 %f<10>;
+            ld.param.u64 %rd1, [p_in];
+            ld.param.u64 %rd2, [p_out];
+            ld.global.b32 %r1, [%rd1];
+            mov.b32 %f1, %r1;
+            max.f32 %f2, %f1, 0fFF800000;
+            setp.ne.f32 %p1, %f2, 0fFF800000;
+            mov.f32 %f3, 0fFF800000;
+            sub.f32 %f4, %f3, %f2;
+            mul.f32 %f5, %f4, 0f3FB8AA3B;
+            ex2.approx.f32 %f6, %f5;
+            selp.f32 %f7, %f6, 0f00000000, %p1;
+            st.global.f32 [%rd2], %f7;
+            ret;
+        }
+        """
+        # Negative soundness control: speculative sub.f32 escapes to an unguarded store too!
+        ptx_leaky = """
+        .visible .entry masked_step_leaky(.param .u64 p_in, .param .u64 p_out, .param .u64 p_leak) {
+            .reg .u64 %rd<4>;
+            .reg .b32 %r<2>;
+            .reg .pred %p<2>;
+            .reg .f32 %f<10>;
+            ld.param.u64 %rd1, [p_in];
+            ld.param.u64 %rd2, [p_out];
+            ld.param.u64 %rd3, [p_leak];
+            ld.global.b32 %r1, [%rd1];
+            mov.b32 %f1, %r1;
+            max.f32 %f2, %f1, 0fFF800000;
+            setp.ne.f32 %p1, %f2, 0fFF800000;
+            mov.f32 %f3, 0fFF800000;
+            sub.f32 %f4, %f3, %f2;
+            mul.f32 %f5, %f4, 0f3FB8AA3B;
+            ex2.approx.f32 %f6, %f5;
+            selp.f32 %f7, %f6, 0f00000000, %p1;
+            st.global.f32 [%rd2], %f7;
+            st.global.f32 [%rd3], %f4;
+            ret;
+        }
+        """
+
+        fn_o = parse_ptx(ptx_orig).functions[0]
+        fn_p = parse_ptx(ptx_patched).functions[0]
+        fn_l = parse_ptx(ptx_leaky).functions[0]
+
+        # 1. Stage A: original flags MASKED_REDUCTION_NAN; patched clears it via selp; leaky keeps it!
+        self.assertIn("MASKED_REDUCTION_NAN", {h.hazard_kind for h in run_stage_a(fn_o).hazards})
+        self.assertEqual(run_stage_a(fn_p).hazards, ())
+        self.assertEqual(run_stage_a(fn_p).status, "SAFE_STAGE_A")
+        self.assertIn("MASKED_REDUCTION_NAN", {h.hazard_kind for h in run_stage_a(fn_l).hazards})
+
+        # 2. Stage B SMT with allow_neginf on raw-bit ld.global.b32:
+        # Must constrain to (finite OR 0xff800000), NEVER relaxing to +inf or NaN!
+        ld_o = next(n.id for n in fn_o.nodes if "ld.global.b32" in n.raw_inst)
+        ld_p = next(n.id for n in fn_p.nodes if "ld.global.b32" in n.raw_inst)
+
+        # Pure finite inputs: original is UNSAT (no -inf possible)
+        self.assertEqual(verify_property_smt(fn_o, "NO_UNEXPECTED_NAN", timeout_ms=5000).status, "UNSAT")
+
+        r_o = verify_property_smt(fn_o, "NO_UNEXPECTED_NAN", allow_neginf_inputs=[ld_o], timeout_ms=5000)
+        self.assertEqual(r_o.status, "SAT")
+        self.assertEqual(r_o.severity, "P0_FINITE_NORMAL_INPUT")
+        self.assertEqual(r_o.witness_hex.get(ld_o), "0xff800000")
+
+        r_p = verify_property_smt(fn_p, "NO_UNEXPECTED_NAN", allow_neginf_inputs=[ld_p], timeout_ms=5000)
+        self.assertEqual(r_p.status, "UNSAT")
+
+        # Negative control: explicit allow_raw_bit_nan=True without allow_neginf catches raw NaN bits on orig as P2
+        r_raw = verify_property_smt(
+            fn_o, "NO_UNEXPECTED_NAN", allow_raw_bit_nan=True, timeout_ms=5000
+        )
+        self.assertEqual(r_raw.status, "SAT")
+        self.assertEqual(r_raw.severity, "P2_CALLER_CONTRACT_VIOLATION")
+
+        # Full differential verify_orig_vs_patched_ir proves PATCH_VERIFIED_FIX!
+        rep = verify_orig_vs_patched_ir(
+            fn_o, fn_p, property_name="NO_UNEXPECTED_NAN", allow_neginf_inputs=[ld_o], smt_timeout_ms=5000
+        )
+        self.assertEqual(rep["verdict"], "PATCH_VERIFIED_FIX")
+
 
 if __name__ == "__main__":
     unittest.main()
