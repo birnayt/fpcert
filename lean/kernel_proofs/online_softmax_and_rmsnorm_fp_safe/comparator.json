@@ -1,0 +1,22 @@
+{
+  "target": "online_softmax_and_rmsnorm_fp_safe",
+  "challenge_module": "kernel_proofs.online_softmax_and_rmsnorm_fp_safe.Challenge",
+  "solution_module": "kernel_proofs.online_softmax_and_rmsnorm_fp_safe.Solution",
+  "shared_defs_module": "kernel_proofs.online_softmax_and_rmsnorm_fp_safe.Defs",
+  "theorem_names": [
+    "KernelProofs.OnlineSoftmaxRMSNorm.online_softmax_rescale_in_unit_interval",
+    "KernelProofs.OnlineSoftmaxRMSNorm.online_softmax_shifted_exp_no_overflow",
+    "KernelProofs.OnlineSoftmaxRMSNorm.online_softmax_merge_exact_equivalence",
+    "KernelProofs.OnlineSoftmaxRMSNorm.online_softmax_guarded_masked_row_safe",
+    "KernelProofs.OnlineSoftmaxRMSNorm.rmsnorm_denom_strictly_positive",
+    "KernelProofs.OnlineSoftmaxRMSNorm.layernorm_centered_variance_nonneg",
+    "KernelProofs.OnlineSoftmaxRMSNorm.layernorm_uncentered_fp32_negative_witness"
+  ],
+  "permitted_axioms": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "enable_nanoda": true,
+  "dag_file": "dag.json"
+}

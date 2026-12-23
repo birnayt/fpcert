@@ -1,0 +1,19 @@
+module {
+  tt.func public @hash_topk_orig(%logits_ptr: !tt.ptr<f32>, %out_ptr: !tt.ptr<f32>) {
+    %c0 = arith.constant 0 : i32
+    %c1 = arith.constant 1.000000e+00 : f32
+    %c20 = arith.constant 2.000000e+01 : f32
+    %pl = tt.addptr %logits_ptr, %c0 : !tt.ptr<f32>, i32
+    %po = tt.addptr %out_ptr, %c0 : !tt.ptr<f32>, i32
+    %x = tt.load %pl : !tt.ptr<f32>
+    %ex = math.exp %x : f32
+    %one_p = arith.addf %c1, %ex : f32
+    %sp_raw = math.log %one_p : f32
+    %gt20 = arith.cmpf ogt, %x, %c20 : f32
+    %sp = arith.select %gt20, %x, %sp_raw : f32
+    %score = math.sqrt %sp : f32
+    %weight = arith.divf %score, %score : f32
+    tt.store %po, %weight : !tt.ptr<f32>
+    tt.return
+  }
+}

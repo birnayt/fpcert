@@ -1,0 +1,674 @@
+"""Real Triton MLIR (`.ttir` and `.ttgir`) Frontend -> NumIR (v3.0).
+
+Parses real Triton MLIR generated offline by `triton.compiler.compile` for both
+NVIDIA CUDA (`sm_80`/`sm_90`/`sm_100`/`sm_120`) and AMD ROCm (`gfx942`/`gfx950`),
+supporting `tt.func`, `arith.*`, `math.*`, `tt.fp_to_fp`, `tt.bitcast`, `tt.splat`,
+`tt.load`, `tt.store`, `tt.reduce`, `tt.extern_elementwise`, `arith.cmpf`/`cmpi`,
+`arith.select`, `scf.if`, and `scf.for`.
+"""
+from __future__ import annotations
+
+import math
+import re
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from .numir import (
+    NumFlags,
+    NumFunction,
+    NumModule,
+    NumNode,
+    NumOp,
+    NumType,
+    PathGuard,
+    sha256_text,
+)
+
+_RE_TT_FUNC = re.compile(r"tt\.func\s+(?:public\s+|private\s+)?@([A-Za-z0-9_$.]+)\s*\(")
+_RE_TARGET_ATTR = re.compile(r'ttg\.target\s*=\s*"([^"]+)"')
+_RE_SSA_DEF = re.compile(r"^\s*(%[A-Za-z0-9_$.]+(?:\s*,\s*%[A-Za-z0-9_$.]+)*)\s*=\s*(.+)$")
+_RE_SSA_REF = re.compile(r"%[A-Za-z0-9_$.]+")
+_RE_FLOAT_CONST = re.compile(
+    r"dense<\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|0[xX][0-9a-fA-F]+)\s*>"
+    r"|(?<![A-Za-z0-9_.])([+-]?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?|0[xX][0-9a-fA-F]+)(?![A-Za-z0-9_.])"
+)
+_RE_INT_CONST = re.compile(r"dense<\s*(-?\d+)\s*>|(?<![A-Za-z0-9_.])(-?\d+)(?![A-Za-z0-9_.])")
+_RE_MAKE_RANGE_START = re.compile(r"\bstart\s*=\s*(-?\d+)")
+_RE_MAKE_RANGE_END = re.compile(r"\bend\s*=\s*(-?\d+)")
+
+
+def _mlir_type_to_numtype(type_str: str) -> NumType:
+    low = type_str.lower()
+    if "f8e4m3fnuz" in low:
+        return NumType.FP8_E4M3FNUZ
+    if "f8e4m3fn" in low or "f8e4m3" in low:
+        return NumType.FP8_E4M3FN
+    if "f8e5m2" in low:
+        return NumType.FP8_E5M2
+    if "f4e2m1" in low or "e2m1" in low:
+        return NumType.FP4_E2M1
+    if "f8e8m0" in low or "ue8m0" in low or "e8m0" in low:
+        return NumType.E8M0
+    if "f64" in low:
+        return NumType.F64
+    if "f32" in low:
+        return NumType.F32
+    if "bf16" in low:
+        return NumType.BF16
+    if "f16" in low:
+        return NumType.F16
+    if "i64" in low:
+        return NumType.I64
+    if "i32" in low:
+        return NumType.I32
+    if "i16" in low:
+        return NumType.I16
+    if "i8" in low:
+        return NumType.I8
+    if "i1" in low:
+        return NumType.I1
+    if "!tt.ptr" in low:
+        return NumType.PTR
+    return NumType.F32
+
+
+def _extract_result_type(rhs: str) -> NumType:
+    # Strip trailing loc(...)
+    clean = re.sub(r"\bloc\([^)]*\)\s*$", "", rhs).strip()
+    if " to " in clean:
+        tail = clean.rsplit(" to ", 1)[-1]
+        return _mlir_type_to_numtype(tail)
+    if ":" in clean:
+        tail = clean.rsplit(":", 1)[-1]
+        if "->" in tail:
+            tail = tail.rsplit("->", 1)[-1]
+        return _mlir_type_to_numtype(tail)
+    return NumType.F32
+
+
+def _parse_ttir_constant(rhs: str, dtype: NumType) -> Tuple[Optional[float], Optional[int]]:
+    clean = re.sub(r"\bloc\([^)]*\)\s*$", "", rhs).strip()
+    # Extract value before the final ':' type annotation
+    val_part = clean.split("arith.constant", 1)[-1]
+    if ":" in val_part:
+        val_part = val_part.split(":", 1)[0]
+    val_part = val_part.strip()
+
+    # Fail closed on non-splat multi-element dense<[...]> array constants (P2)
+    if re.search(r"dense<\s*\[", val_part):
+        return (None, None)
+
+    if dtype == NumType.I1:
+        if "true" in val_part:
+            return (1.0, 1)
+        if "false" in val_part:
+            return (0.0, 0)
+    if dtype.is_int:
+        m = _RE_INT_CONST.search(val_part)
+        if m:
+            s = m.group(1) or m.group(2)
+            iv = int(s)
+            return (float(iv), iv)
+        return (None, None)
+
+    # Float constant (handle 0x... hex with exact dtype width, or decimal, or +-inf)
+    val_lower = val_part.lower()
+    if "+inf" in val_lower:
+        return (math.inf, None)
+    if "-inf" in val_lower:
+        return (-math.inf, None)
+    m = _RE_FLOAT_CONST.search(val_part)
+    if m:
+        raw = m.group(1) or m.group(2)
+        if raw.lower().startswith("0x"):
+            import struct
+            bits = int(raw, 16)
+            if dtype == NumType.F16:
+                fv = struct.unpack("<e", struct.pack("<H", bits & 0xFFFF))[0]
+            elif dtype == NumType.BF16:
+                fv = struct.unpack("<f", struct.pack("<I", (bits & 0xFFFF) << 16))[0]
+            elif dtype == NumType.F64 or len(raw) > 10:
+                fv = struct.unpack("<d", struct.pack("<Q", bits & 0xFFFFFFFFFFFFFFFF))[0]
+            else:
+                fv = struct.unpack("<f", struct.pack("<I", bits & 0xFFFFFFFF))[0]
+            return (fv, bits)
+        try:
+            return (float(raw), None)
+        except ValueError:
+            pass
+    mi = _RE_INT_CONST.search(val_part)
+    if mi:
+        iv = int(mi.group(1) or mi.group(2))
+        return (float(iv), iv)
+    return (None, None)
+
+
+def _detect_reduce_op(body_lines: Sequence[Tuple[int, str]], start_idx: int) -> Tuple[NumOp, int]:
+    """Inspect a `tt.reduce(...)` region to classify sum vs max vs min and return closing index."""
+    depth = 0
+    found_op = NumOp.REDUCE_SUM
+    i = start_idx
+    n = len(body_lines)
+    while i < n:
+        _, ln = body_lines[i]
+        depth += ln.count("{") - ln.count("}")
+        if "arith.maximumf" in ln or "arith.maxnumf" in ln or "arith.maxsi" in ln:
+            found_op = NumOp.REDUCE_MAX
+        elif "arith.minimumf" in ln or "arith.minnumf" in ln or "arith.minsi" in ln:
+            found_op = NumOp.REDUCE_MIN
+        elif "arith.addf" in ln or "arith.addi" in ln:
+            found_op = NumOp.REDUCE_SUM
+        if depth <= 0 and i > start_idx:
+            return found_op, i
+        i += 1
+    return found_op, start_idx
+
+
+def _parse_single_ttir_function(
+    name: str,
+    header_line: str,
+    body_lines: List[Tuple[int, str]],
+    backend: str,
+    target_arch: str,
+    source_file: str,
+    ir_sha256: str,
+) -> NumFunction:
+    nodes: List[NumNode] = []
+    ssa_map: Dict[str, str] = {}
+    inputs: List[str] = []
+    outputs: List[str] = []
+    counter = 0
+
+    def fresh_id(prefix: str) -> str:
+        nonlocal counter
+        counter += 1
+        return f"{prefix}_{counter}"
+
+    def add_node(node: NumNode) -> str:
+        nodes.append(node)
+        return node.id
+
+    # Register function parameters as INPUT nodes
+    m_params = re.search(r"\(([^)]*)\)", header_line)
+    if m_params:
+        for param in m_params.group(1).split(","):
+            pm = re.search(r"(%[A-Za-z0-9_$.]+)\s*:\s*([^,{]+)", param)
+            if pm:
+                pname = pm.group(1)
+                ptype = _mlir_type_to_numtype(pm.group(2))
+                nid = fresh_id("arg")
+                add_node(NumNode(
+                    id=nid, op=NumOp.INPUT, dtype=ptype,
+                    block="entry", source_line=0, raw_inst=param.strip(),
+                ))
+                ssa_map[pname] = nid
+                inputs.append(nid)
+
+    def resolve(ssa_name: str, default_dt: NumType, lineno: int) -> str:
+        if ssa_name in ssa_map:
+            return ssa_map[ssa_name]
+        nid = fresh_id("in")
+        add_node(NumNode(
+            id=nid, op=NumOp.INPUT, dtype=default_dt,
+            block="entry", source_line=lineno, raw_inst=f"implicit_input({ssa_name})",
+        ))
+        ssa_map[ssa_name] = nid
+        inputs.append(nid)
+        return nid
+
+    # Track `scf.if` guard stack: list of (brace_depth_at_if, PathGuard, is_else, dst_ssa, then_yield, else_yield)
+    guard_stack: List[Tuple[int, PathGuard]] = []
+    brace_depth = 0
+
+    i = 0
+    n_lines = len(body_lines)
+    while i < n_lines:
+        lineno, raw = body_lines[i]
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("//") or stripped.startswith("#"):
+            i += 1
+            continue
+
+        # Handle `scf.if %cond` and `} else {`
+        if "scf.if " in stripped:
+            m_cond = _RE_SSA_REF.search(stripped.split("scf.if", 1)[1])
+            if m_cond:
+                cid = resolve(m_cond.group(0), NumType.I1, lineno)
+                guard_stack.append((brace_depth, PathGuard(pred_id=cid, expected_truth=True)))
+            brace_depth += stripped.count("{") - stripped.count("}")
+            i += 1
+            continue
+
+        if stripped.startswith("} else {") or stripped.startswith("} else"):
+            if guard_stack:
+                d_if, g_if = guard_stack.pop()
+                guard_stack.append((d_if, PathGuard(pred_id=g_if.pred_id, expected_truth=(not g_if.expected_truth))))
+            brace_depth += stripped.count("{") - stripped.count("}")
+            i += 1
+            continue
+
+        # Pop expired scf.if guards on closing brace
+        if stripped.startswith("}"):
+            brace_depth += stripped.count("{") - stripped.count("}")
+            while guard_stack and brace_depth <= guard_stack[-1][0]:
+                guard_stack.pop()
+            i += 1
+            continue
+
+        cur_preds = tuple(g for _, g in guard_stack)
+
+        # Handle `tt.store` (no SSA destination)
+        if stripped.startswith("tt.store "):
+            refs = _RE_SSA_REF.findall(stripped)
+            dt = _extract_result_type(stripped)
+            if len(refs) >= 2:
+                val_id = resolve(refs[1], dt, lineno)
+                nid = fresh_id("store")
+                add_node(NumNode(
+                    id=nid, op=NumOp.STORE, dtype=dt, args=(val_id,),
+                    path_preds=cur_preds, source_line=lineno, raw_inst=stripped,
+                ))
+                outputs.append(nid)
+            brace_depth += stripped.count("{") - stripped.count("}")
+            i += 1
+            continue
+
+        mdef = _RE_SSA_DEF.match(stripped)
+        if not mdef:
+            brace_depth += stripped.count("{") - stripped.count("}")
+            i += 1
+            continue
+
+        dst_names = [x.strip() for x in mdef.group(1).split(",")]
+        dst = dst_names[0]
+        rhs = mdef.group(2).strip()
+        dt = _extract_result_type(rhs)
+
+        # Fast-math / rounding flags in MLIR
+        flags = NumFlags(
+            ftz=("ftz" in rhs.lower()),
+            approx=("approx" in rhs.lower() or "fastmath<fast>" in rhs.lower()),
+            satfinite=("satfinite" in rhs.lower() or "fp_to_fp" in rhs),
+            fast=("fastmath<fast>" in rhs.lower()),
+            nnan=("nnan" in rhs.lower()),
+            ninf=("ninf" in rhs.lower()),
+        )
+
+        # `arith.constant`
+        if rhs.startswith("arith.constant "):
+            fv, iv = _parse_ttir_constant(rhs, dt)
+            nid = fresh_id("const")
+            if fv is None and iv is None:
+                # Fail closed (P2): non-splat dense arrays or unparsed constants become unconstrained UNKNOWN, never 0.0!
+                add_node(NumNode(
+                    id=nid, op=NumOp.UNKNOWN, dtype=dt,
+                    flags=flags, path_preds=cur_preds, source_line=lineno, raw_inst=stripped,
+                ))
+            else:
+                add_node(NumNode(
+                    id=nid, op=NumOp.CONST, dtype=dt, const_val=fv, const_int=iv,
+                    flags=flags, path_preds=cur_preds, source_line=lineno, raw_inst=stripped,
+                ))
+            ssa_map[dst] = nid
+            i += 1
+            continue
+
+        # `tt.reduce` multi-line region
+        if rhs.startswith('"tt.reduce"') or rhs.startswith("tt.reduce"):
+            refs = _RE_SSA_REF.findall(rhs.split("{", 1)[0])
+            red_op, end_i = _detect_reduce_op(body_lines, i)
+            red_dt = _extract_result_type(body_lines[end_i][1]) if end_i < n_lines else dt
+            arg_ids = tuple(resolve(r, red_dt, lineno) for r in refs[:1])
+            nid = fresh_id("reduce")
+            add_node(NumNode(
+                id=nid, op=red_op, dtype=red_dt, args=arg_ids,
+                flags=flags, path_preds=cur_preds, source_line=lineno, raw_inst=stripped,
+            ))
+            ssa_map[dst] = nid
+            i = end_i + 1
+            continue
+
+        # `tt.load`
+        if rhs.startswith("tt.load "):
+            nid = fresh_id("load")
+            add_node(NumNode(
+                id=nid, op=NumOp.LOAD, dtype=dt,
+                flags=flags, path_preds=cur_preds, source_line=lineno, raw_inst=stripped,
+            ))
+            ssa_map[dst] = nid
+            inputs.append(nid)
+            i += 1
+            continue
+
+        # `tt.make_range {end = E : i32, start = S : i32}` -> bounded integer input [S, E - 1] (GAP-05)
+        if rhs.startswith("tt.make_range"):
+            ms = _RE_MAKE_RANGE_START.search(rhs)
+            me = _RE_MAKE_RANGE_END.search(rhs)
+            meta_items: Tuple[Tuple[str, str], ...] = ()
+            if ms and me:
+                s_val = int(ms.group(1))
+                e_val = int(me.group(1))
+                if e_val > s_val:
+                    meta_items = (("range_lo", str(s_val)), ("range_hi", str(e_val - 1)))
+            nid = fresh_id("range")
+            add_node(NumNode(
+                id=nid, op=NumOp.INPUT, dtype=dt if dt.is_int else NumType.I32,
+                flags=flags, path_preds=cur_preds, source_line=lineno, raw_inst=stripped,
+                meta=meta_items,
+            ))
+            ssa_map[dst] = nid
+            inputs.append(nid)
+            i += 1
+            continue
+
+        # `tt.splat` / `tt.broadcast` / `tt.expand_dims` / `tt.reshape` / `ttg.convert_layout`
+        if any(rhs.startswith(p) for p in ("tt.splat ", "tt.broadcast ", "tt.expand_dims ", "tt.reshape ", "ttg.convert_layout ")):
+            refs = _RE_SSA_REF.findall(rhs)
+            if refs:
+                src_id = resolve(refs[0], dt, lineno)
+                nid = fresh_id("splat")
+                add_node(NumNode(
+                    id=nid, op=NumOp.SPLAT, dtype=dt, args=(src_id,),
+                    flags=flags, path_preds=cur_preds, source_line=lineno, raw_inst=stripped,
+                ))
+                ssa_map[dst] = nid
+            i += 1
+            continue
+
+        # `tt.bitcast` / `arith.bitcast`
+        if rhs.startswith("tt.bitcast ") or rhs.startswith("arith.bitcast "):
+            refs = _RE_SSA_REF.findall(rhs)
+            if refs:
+                src_id = resolve(refs[0], dt, lineno)
+                nid = fresh_id("bitcast")
+                add_node(NumNode(
+                    id=nid, op=NumOp.BITCAST, dtype=dt, args=(src_id,),
+                    flags=flags, path_preds=cur_preds, source_line=lineno, raw_inst=stripped,
+                ))
+                ssa_map[dst] = nid
+            i += 1
+            continue
+
+        # `tt.fp_to_fp` / `arith.extf` / `arith.truncf` / `arith.sitofp` / `arith.uitofp` / `arith.fptosi` / `arith.extsi` / `arith.extui` / `arith.trunci`
+        if any(
+            rhs.startswith(p)
+            for p in (
+                "tt.fp_to_fp ", "arith.extf ", "arith.truncf ", "arith.sitofp ",
+                "arith.uitofp ", "arith.fptosi ", "arith.fptoui ",
+                "arith.extsi ", "arith.extui ", "arith.trunci ",
+            )
+        ):
+            refs = _RE_SSA_REF.findall(rhs)
+            if refs:
+                src_id = resolve(refs[0], dt, lineno)
+                is_sat = rhs.startswith("tt.fp_to_fp ") or dt in (
+                    NumType.FP8_E4M3FN, NumType.FP8_E4M3FNUZ, NumType.FP8_E5M2, NumType.FP4_E2M1, NumType.E8M0
+                )
+                cast_flags = flags
+                if rhs.startswith(("arith.fptosi ", "arith.fptoui ", "arith.extui ", "arith.uitofp ")):
+                    cast_flags = NumFlags(
+                        ftz=flags.ftz,
+                        approx=flags.approx,
+                        satfinite=flags.satfinite,
+                        fast=flags.fast,
+                        nnan=flags.nnan,
+                        ninf=flags.ninf,
+                        rounding="rz" if rhs.startswith(("arith.fptosi ", "arith.fptoui ")) else flags.rounding,
+                        unsigned=rhs.startswith(("arith.fptoui ", "arith.extui ", "arith.uitofp ")),
+                    )
+                nid = fresh_id("cast")
+                add_node(NumNode(
+                    id=nid, op=NumOp.SAT_CAST if is_sat else NumOp.CAST,
+                    dtype=dt, args=(src_id,), flags=cast_flags,
+                    path_preds=cur_preds, source_line=lineno, raw_inst=stripped,
+                    target_dtype=dt,
+                ))
+                ssa_map[dst] = nid
+            i += 1
+            continue
+
+        # `arith.cmpf` / `arith.cmpi`
+        if rhs.startswith("arith.cmpf ") or rhs.startswith("arith.cmpi "):
+            parts_c = rhs.split(",", 1)
+            pred_tok = parts_c[0].split()[-1].strip().lower()
+            cmp_map = {
+                "oeq": NumOp.CMP_EQ, "ueq": NumOp.CMP_EQ, "eq": NumOp.CMP_EQ,
+                "one": NumOp.CMP_NE, "une": NumOp.CMP_NE, "ne": NumOp.CMP_NE,
+                "olt": NumOp.CMP_LT, "ult": NumOp.CMP_LT, "slt": NumOp.CMP_LT,
+                "ole": NumOp.CMP_LE, "ule": NumOp.CMP_LE, "sle": NumOp.CMP_LE,
+                "ogt": NumOp.CMP_GT, "ugt": NumOp.CMP_GT, "sgt": NumOp.CMP_GT,
+                "oge": NumOp.CMP_GE, "uge": NumOp.CMP_GE, "sge": NumOp.CMP_GE,
+                "uno": NumOp.CMP_UNO, "ord": NumOp.CMP_ORD,
+            }
+            is_fp_cmp = rhs.startswith("arith.cmpf ")
+            if pred_tok in ("true", "false"):
+                nid = fresh_id("const")
+                add_node(NumNode(
+                    id=nid, op=NumOp.CONST, dtype=NumType.I1,
+                    const_int=(1 if pred_tok == "true" else 0),
+                    flags=flags, path_preds=cur_preds, source_line=lineno, raw_inst=stripped,
+                ))
+                ssa_map[dst] = nid
+                i += 1
+                continue
+            cop = cmp_map.get(pred_tok, NumOp.UNKNOWN)
+            refs = _RE_SSA_REF.findall(rhs)
+            if len(refs) >= 2:
+                a_id = resolve(refs[0], dt, lineno)
+                b_id = resolve(refs[1], dt, lineno)
+                cmp_flags = NumFlags(
+                    ftz=flags.ftz,
+                    approx=flags.approx,
+                    satfinite=flags.satfinite,
+                    nnan=flags.nnan,
+                    ninf=flags.ninf,
+                    nsz=flags.nsz,
+                    arcp=flags.arcp,
+                    reassoc=flags.reassoc,
+                    fast=flags.fast,
+                    rounding=flags.rounding,
+                    denorms_disabled=flags.denorms_disabled,
+                    unsigned=(not is_fp_cmp and pred_tok in ("ugt", "uge", "ult", "ule")),
+                    unordered=(is_fp_cmp and pred_tok in ("ueq", "une", "ult", "ule", "ugt", "uge", "uno")),
+                )
+                nid = fresh_id("cmp")
+                add_node(NumNode(
+                    id=nid, op=cop, dtype=NumType.I1, args=(a_id, b_id),
+                    flags=cmp_flags, path_preds=cur_preds, source_line=lineno, raw_inst=stripped,
+                    meta=(("cmp_pred", pred_tok),),
+                ))
+                ssa_map[dst] = nid
+            i += 1
+            continue
+
+        # `arith.select %cond, %true_val, %false_val`
+        if rhs.startswith("arith.select "):
+            refs = _RE_SSA_REF.findall(rhs)
+            if len(refs) >= 3:
+                c_id = resolve(refs[0], NumType.I1, lineno)
+                t_id = resolve(refs[1], dt, lineno)
+                f_id = resolve(refs[2], dt, lineno)
+                nid = fresh_id("select")
+                add_node(NumNode(
+                    id=nid, op=NumOp.SELECT, dtype=dt, args=(c_id, t_id, f_id),
+                    flags=flags, path_preds=cur_preds, source_line=lineno, raw_inst=stripped,
+                ))
+                ssa_map[dst] = nid
+            i += 1
+            continue
+
+        # `tt.extern_elementwise` (libdevice e.g. `__nv_log1pf`, `__nv_erfcf`, `__nv_erff`)
+        if rhs.startswith("tt.extern_elementwise "):
+            refs = _RE_SSA_REF.findall(rhs)
+            sym_m = re.search(r'symbol\s*=\s*"([^"]+)"', rhs)
+            sym = sym_m.group(1).lower() if sym_m else ""
+            ext_op = NumOp.UNKNOWN
+            if "log1p" in sym:
+                ext_op = NumOp.LOG1P
+            elif "erfc" in sym:
+                ext_op = NumOp.ERFC
+            elif "erf" in sym:
+                ext_op = NumOp.ERF
+            elif "tanh" in sym:
+                ext_op = NumOp.TANH
+            elif "exp2" in sym:
+                ext_op = NumOp.EXP2
+            elif "exp" in sym:
+                ext_op = NumOp.EXP
+            elif "log2" in sym:
+                ext_op = NumOp.LOG2
+            elif "log" in sym:
+                ext_op = NumOp.LOG
+            elif "rsqrt" in sym:
+                ext_op = NumOp.RSQRT
+            elif "sqrt" in sym:
+                ext_op = NumOp.SQRT
+            if refs:
+                arg_ids = tuple(resolve(r, dt, lineno) for r in refs)
+                nid = fresh_id("ext")
+                add_node(NumNode(
+                    id=nid, op=ext_op, dtype=dt, args=arg_ids,
+                    flags=flags, path_preds=cur_preds, source_line=lineno, raw_inst=stripped,
+                    meta=(("symbol", sym),),
+                ))
+                ssa_map[dst] = nid
+            i += 1
+            continue
+
+        # Unary & binary `arith.*` / `math.*`
+        op_prefix = rhs.split(None, 1)[0].strip()
+        op_table = {
+            "arith.addf": NumOp.ADD,
+            "arith.subf": NumOp.SUB,
+            "arith.mulf": NumOp.MUL,
+            "arith.divf": NumOp.DIV,
+            "arith.negf": NumOp.NEG,
+            "arith.maximumf": NumOp.MAX,
+            "arith.maxnumf": NumOp.MAX,
+            "arith.minimumf": NumOp.MIN,
+            "arith.minnumf": NumOp.MIN,
+            "arith.maxsi": NumOp.MAX,
+            "arith.maxui": NumOp.MAX,
+            "arith.minsi": NumOp.MIN,
+            "arith.minui": NumOp.MIN,
+            "arith.addi": NumOp.IADD,
+            "arith.subi": NumOp.ISUB,
+            "arith.muli": NumOp.IMUL,
+            "arith.divsi": NumOp.IDIV,
+            "arith.divui": NumOp.IDIV,
+            "arith.shli": NumOp.SHL,
+            "arith.shrui": NumOp.LSHR,
+            "arith.shrsi": NumOp.ASHR,
+            "arith.andi": NumOp.AND,
+            "arith.ori": NumOp.OR,
+            "arith.xori": NumOp.XOR,
+            "math.exp": NumOp.EXP,
+            "math.exp2": NumOp.EXP2,
+            "math.log": NumOp.LOG,
+            "math.log2": NumOp.LOG2,
+            "math.log1p": NumOp.LOG1P,
+            "math.sqrt": NumOp.SQRT,
+            "math.rsqrt": NumOp.RSQRT,
+            "math.absf": NumOp.ABS,
+            "math.erf": NumOp.ERF,
+            "math.tanh": NumOp.TANH,
+            "math.sin": NumOp.SIN,
+            "math.cos": NumOp.COS,
+            "math.fma": NumOp.FMA,
+            "tt.precise_divf": NumOp.DIV,
+            "tt.precise_sqrt": NumOp.SQRT,
+        }
+        mapped = op_table.get(op_prefix)
+        if mapped is not None:
+            refs = _RE_SSA_REF.findall(rhs)
+            arg_ids = tuple(resolve(r, dt, lineno) for r in refs)
+            nid = fresh_id(mapped.value)
+            op_flags = NumFlags(
+                ftz=flags.ftz,
+                approx=flags.approx,
+                satfinite=flags.satfinite,
+                nnan=flags.nnan,
+                ninf=flags.ninf,
+                nsz=flags.nsz,
+                arcp=flags.arcp,
+                reassoc=flags.reassoc,
+                fast=flags.fast,
+                rounding=flags.rounding,
+                denorms_disabled=flags.denorms_disabled,
+                propagate_nan=(op_prefix in ("arith.maximumf", "arith.minimumf")),
+                unsigned=(op_prefix in ("arith.maxui", "arith.minui", "arith.divui")),
+            )
+            add_node(NumNode(
+                id=nid, op=mapped, dtype=dt, args=arg_ids,
+                flags=op_flags, path_preds=cur_preds, source_line=lineno, raw_inst=stripped,
+            ))
+            ssa_map[dst] = nid
+            i += 1
+            continue
+
+        brace_depth += stripped.count("{") - stripped.count("}")
+        i += 1
+
+    return NumFunction(
+        name=name,
+        backend=backend,
+        target_arch=target_arch,
+        nodes=tuple(nodes),
+        inputs=tuple(dict.fromkeys(inputs)),
+        outputs=tuple(dict.fromkeys(outputs)),
+        source_file=source_file,
+        ir_sha256=ir_sha256,
+    )
+
+
+def parse_triton_mlir(text: str, source_file: str = "<memory>") -> NumModule:
+    """Parse real Triton `.ttir` or `.ttgir` MLIR text into `NumModule`."""
+    ir_hash = sha256_text(text)
+    backend = "ttgir" if "ttg." in text else "ttir"
+    mt = _RE_TARGET_ATTR.search(text)
+    target_arch = mt.group(1) if mt else ("cuda:90" if backend == "ttir" else "unknown")
+
+    lines = list(enumerate(text.splitlines(), 1))
+    funcs: List[NumFunction] = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        lineno, line = lines[i]
+        mf = _RE_TT_FUNC.search(line)
+        if mf:
+            fname = mf.group(1)
+            header = line
+            depth = line.count("{") - line.count("}")
+            body: List[Tuple[int, str]] = []
+            j = i + 1
+            while j < n and depth > 0:
+                lno, ln = lines[j]
+                opens = ln.count("{")
+                closes = ln.count("}")
+                if depth + opens - closes == 0 and ln.strip() == "}":
+                    j += 1
+                    break
+                body.append((lno, ln))
+                depth += opens - closes
+                j += 1
+            funcs.append(
+                _parse_single_ttir_function(
+                    fname, header, body, backend, target_arch, source_file, ir_hash
+                )
+            )
+            i = j
+            continue
+        i += 1
+
+    return NumModule(
+        backend=backend,
+        target_arch=target_arch,
+        source_file=source_file,
+        ir_sha256=ir_hash,
+        functions=tuple(funcs),
+    )
+
+
+def parse_triton_mlir_file(path: str) -> NumModule:
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    return parse_triton_mlir(text, source_file=str(path))

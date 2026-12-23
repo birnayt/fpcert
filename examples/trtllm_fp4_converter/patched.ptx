@@ -1,0 +1,37 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+
+.visible .entry fp4_converter_patched_sfvalue(
+    .param .u64 inp_ptr,
+    .param .u64 sf_scale_ptr,
+    .param .u64 out_ptr
+)
+{
+    .reg .pred %p<2>;
+    .reg .f32 %f<18>;
+    .reg .b32 %r<8>;
+    .reg .b8 %b<4>;
+    .reg .b64 %rd<4>;
+
+    ld.global.f32 %f1, [%rd1];
+    ld.global.f32 %f2, [%rd2];
+    abs.f32 %f3, %f1;
+    shfl.sync.bfly.b32 %f4, %f3, 1, 31, -1;
+    max.f32 %f5, %f3, %f4;
+    rcp.approx.ftz.f32 %f6, 0f40C00000;
+    mul.f32 %f7, %f5, %f6;
+    mul.f32 %f8, %f2, %f7;
+    cvt.rn.satfinite.e4m3x2.f32 %r1, %f8, %f8;
+    cvt.f32.e4m3 %f9, %r1;
+    rcp.approx.ftz.f32 %f10, %f2;
+    mul.f32 %f11, %f9, %f10;
+    rcp.approx.ftz.f32 %f12, %f11;
+    setp.ne.f32 %p1, %f9, 0f00000000;
+    selp.f32 %f14, %f12, 0f00000000, %p1;
+    mul.f32 %f13, %f1, %f14;
+    cvt.rn.satfinite.e2m1x2.f32 %b0, %f13, %f13;
+    mov.b32 %r2, {%b0, %b0, %b0, %b0};
+    st.global.u32 [%rd3], %r2;
+    ret;
+}

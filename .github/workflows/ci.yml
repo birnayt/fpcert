@@ -1,0 +1,113 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install system dependencies (clang, gmp/mpfr/mpc for gmpy2)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang libgmp-dev libmpfr-dev libmpc-dev
+
+      - name: Smoke test zero-dependency core install (Stage A only)
+        run: |
+          python -m venv /tmp/fpcert-core-venv
+          /tmp/fpcert-core-venv/bin/pip install --upgrade pip "setuptools>=77.0"
+          /tmp/fpcert-core-venv/bin/pip install --no-build-isolation -e .
+          /tmp/fpcert-core-venv/bin/fpcert --version
+          /tmp/fpcert-core-venv/bin/fpcert scan-ir examples/trtllm_fp4_converter/orig.ptx --stage-a-only
+          rm -rf /tmp/fpcert-core-venv
+
+      - name: Install fpcert with [smt,dev] extras and uv (for offline Triton tests)
+        run: |
+          python -m pip install --upgrade pip "setuptools>=77.0" uv
+          pip install -e ".[smt,dev]"
+
+      - name: Static lint check (undefined names and redefinitions)
+        run: ruff check --select F821,F811,F822,F823,F841 src tests
+
+      - name: Run full pytest suite
+        run: pytest -v
+
+      - name: Verify all 5 bundled production IR examples and Quickstart outputs
+        run: |
+          out_trt=$(fpcert verify-ir \
+            --orig examples/trtllm_fp4_converter/orig.ptx \
+            --patched examples/trtllm_fp4_converter/patched.ptx \
+            --property NO_SILENT_SATURATION_CORRUPTION \
+            --bound ld_2=1.0,100.0)
+          echo "$out_trt"
+          echo "$out_trt" | grep -q "verdict=PATCH_VERIFIED_FIX"
+          echo "$out_trt" | grep -q "obs=6.0"
+
+          out_vllm=$(fpcert verify-ir \
+            --orig examples/vllm_silu_mul_quant/orig.ttir \
+            --patched examples/vllm_silu_mul_quant/patched.ttir \
+            --property NO_SILENT_SATURATION_CORRUPTION \
+            --bound load_8=1.0,500.0 --bound load_9=1.0,500.0)
+          echo "$out_vllm"
+          echo "$out_vllm" | grep -q "verdict=PATCH_VERIFIED_FIX"
+          echo "$out_vllm" | grep -q "obs=-448.0"
+
+          out_sgl=$(fpcert verify-ir \
+            --orig examples/sglang_hash_topk/orig.ttir \
+            --patched examples/sglang_hash_topk/patched.ttir)
+          echo "$out_sgl"
+          echo "$out_sgl" | grep -q "verdict=PATCH_VERIFIED_FIX"
+
+          out_onednn=$(fpcert verify-ir \
+            --orig examples/onednn_gelu_erf/orig.ll \
+            --patched examples/onednn_gelu_erf/patched.ll \
+            --property NO_CATASTROPHIC_CANCELLATION)
+          echo "$out_onednn"
+          echo "$out_onednn" | grep -q "verdict=PATCH_VERIFIED_FIX"
+
+          out_te=$(fpcert verify-ir \
+            --orig examples/transformer_engine_lse/orig.ptx \
+            --patched examples/transformer_engine_lse/patched.ptx \
+            --property NO_UNEXPECTED_NAN \
+            --allow-neginf ld_4 --allow-neginf ld_5 \
+            --kernel-category attention \
+            --orig-ptxas-v examples/transformer_engine_lse/orig.ptxas_v.txt \
+            --patched-ptxas-v examples/transformer_engine_lse/patched.ptxas_v.txt)
+          echo "$out_te"
+          echo "$out_te" | grep -q "verdict=PATCH_VERIFIED_FIX"
+          echo "$out_te" | grep -q "ptxas_regs_delta=0 spill_stores_delta=0 risk=False"
+
+          set +e
+          out_whl=$(fpcert scan-wheel examples/trtllm_fp4_converter/orig.ptx)
+          rc_whl=$?
+          set -e
+          echo "$out_whl"
+          test "$rc_whl" -eq 2
+          echo "$out_whl" | grep -qE "kernels_extracted=1( |$)"
+          echo "$out_whl" | grep -qE "p0_findings=2$"
+          echo "$out_whl" | grep -q "\[SAT\]"
+
+  lean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install elan and build zero-Mathlib Lean 4 library
+        run: |
+          curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh -s -- -y --default-toolchain none
+          export PATH="$HOME/.elan/bin:$PATH"
+          cd lean
+          lake build microscaling kernel_proofs

@@ -1,0 +1,66 @@
+{
+  "target": "nvfp4_block_bounds_and_scale_safe",
+  "upstream_reference": "vllm-project/vllm#75198 (NVFP4 block quantization + FP32 scale overflow guard)",
+  "nodes": [
+    {
+      "id": "dag_e4m3fn_abs_le_448",
+      "symbol": "KernelProofs.NVFP4ScaleSafe.dag_e4m3fn_abs_le_448",
+      "depends_on": [],
+      "role": "Exhaustive 256-pattern E4M3FN magnitude cap ≤ 448"
+    },
+    {
+      "id": "dag_448_mul_maxSafeGlobalScale",
+      "symbol": "KernelProofs.NVFP4ScaleSafe.dag_448_mul_maxSafeGlobalScale",
+      "depends_on": [],
+      "role": "Exact cancellation 448 * (FLT_MAX / 448) ≈ FLT_MAX"
+    },
+    {
+      "id": "dag_product_le_fp32Max",
+      "symbol": "KernelProofs.NVFP4ScaleSafe.dag_product_le_fp32Max",
+      "depends_on": ["dag_e4m3fn_abs_le_448", "dag_448_mul_maxSafeGlobalScale"],
+      "role": "Finite E4M3FN localScale * bounded globalScale ≤ FLT_MAX"
+    },
+    {
+      "id": "dag_safeReciprocal_zero",
+      "symbol": "KernelProofs.NVFP4ScaleSafe.dag_safeReciprocal_zero",
+      "depends_on": [],
+      "role": "Zero-scale reciprocal guard maps 0 to exact 0"
+    },
+    {
+      "id": "dag_safeReciprocal_pos_bound",
+      "symbol": "KernelProofs.NVFP4ScaleSafe.dag_safeReciprocal_pos_bound",
+      "depends_on": [],
+      "role": "Positive reciprocal bounded by 1/minScale"
+    },
+    {
+      "id": "nvfp4_elem_quant_error_bounded",
+      "symbol": "KernelProofs.NVFP4ScaleSafe.nvfp4_elem_quant_error_bounded",
+      "depends_on": [],
+      "role": "Goal: per-element NVFP4 quantization error ≤ S (delegates to microscaling.Blocks)"
+    },
+    {
+      "id": "nvfp4_block_l1_error_bounded",
+      "symbol": "KernelProofs.NVFP4ScaleSafe.nvfp4_block_l1_error_bounded",
+      "depends_on": [],
+      "role": "Goal: 16-element block L1 error ≤ 16 * S (delegates to microscaling.Blocks)"
+    },
+    {
+      "id": "nvfp4_zero_block_finite_zero_and_nan_propagates",
+      "symbol": "KernelProofs.NVFP4ScaleSafe.nvfp4_zero_block_finite_zero_and_nan_propagates",
+      "depends_on": [],
+      "role": "Goal: finite-scale all-zero block gives some 0; NaN scale propagates none (NaN)"
+    },
+    {
+      "id": "nvfp4_composed_scale_no_fp32_overflow",
+      "symbol": "KernelProofs.NVFP4ScaleSafe.nvfp4_composed_scale_no_fp32_overflow",
+      "depends_on": ["dag_product_le_fp32Max"],
+      "role": "Goal: finite composed NVFP4 scale never overflows FP32"
+    },
+    {
+      "id": "nvfp4_reciprocal_scale_safe_and_bounded",
+      "symbol": "KernelProofs.NVFP4ScaleSafe.nvfp4_reciprocal_scale_safe_and_bounded",
+      "depends_on": ["dag_safeReciprocal_zero", "dag_safeReciprocal_pos_bound"],
+      "role": "Goal: reciprocal scale guard safety and upper bound"
+    }
+  ]
+}

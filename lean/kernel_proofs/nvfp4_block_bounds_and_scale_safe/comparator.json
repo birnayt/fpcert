@@ -1,0 +1,20 @@
+{
+  "target": "nvfp4_block_bounds_and_scale_safe",
+  "challenge_module": "kernel_proofs.nvfp4_block_bounds_and_scale_safe.Challenge",
+  "solution_module": "kernel_proofs.nvfp4_block_bounds_and_scale_safe.Solution",
+  "shared_defs_module": "kernel_proofs.nvfp4_block_bounds_and_scale_safe.Defs",
+  "theorem_names": [
+    "KernelProofs.NVFP4ScaleSafe.nvfp4_elem_quant_error_bounded",
+    "KernelProofs.NVFP4ScaleSafe.nvfp4_block_l1_error_bounded",
+    "KernelProofs.NVFP4ScaleSafe.nvfp4_zero_block_finite_zero_and_nan_propagates",
+    "KernelProofs.NVFP4ScaleSafe.nvfp4_composed_scale_no_fp32_overflow",
+    "KernelProofs.NVFP4ScaleSafe.nvfp4_reciprocal_scale_safe_and_bounded"
+  ],
+  "permitted_axioms": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "enable_nanoda": true,
+  "dag_file": "dag.json"
+}

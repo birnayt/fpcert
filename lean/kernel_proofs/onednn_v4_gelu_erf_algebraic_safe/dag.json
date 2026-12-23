@@ -1,0 +1,78 @@
+{
+  "target": "onednn_v4_gelu_erf_algebraic_safe",
+  "upstream_reference": "uxlfoundation/oneDNN#6896 (experiments/pytorch_real_ab/patches/onednn_gelu_algebraic_v4.patch)",
+  "nodes": [
+    {
+      "id": "dag_mask_shift_bit",
+      "symbol": "KernelProofs.OneDNNV4Gelu.dag_mask_shift_bit",
+      "depends_on": [],
+      "role": "Bitwise characterization of 0x80000000 >>> 1 across all 32 bit positions"
+    },
+    {
+      "id": "dag_two_bit",
+      "symbol": "KernelProofs.OneDNNV4Gelu.dag_two_bit",
+      "depends_on": [],
+      "role": "Bitwise characterization of +2.0f (0x40000000)"
+    },
+    {
+      "id": "dag_zero_bit",
+      "symbol": "KernelProofs.OneDNNV4Gelu.dag_zero_bit",
+      "depends_on": [],
+      "role": "Bitwise characterization of +0.0f (0x00000000)"
+    },
+    {
+      "id": "dag_f32_constants_decode",
+      "symbol": "KernelProofs.OneDNNV4Gelu.dag_f32_constants_decode",
+      "depends_on": [],
+      "role": "Exact IEEE-754 binary32 decoding of +2.0f, +0.0f, -0.0f, and 0.5f"
+    },
+    {
+      "id": "dag_pos_branch_identity",
+      "symbol": "KernelProofs.OneDNNV4Gelu.dag_pos_branch_identity",
+      "depends_on": [],
+      "role": "Exact algebraic equivalence 2 - u ≈ 1 + (1 - u)"
+    },
+    {
+      "id": "dag_neg_branch_identity",
+      "symbol": "KernelProofs.OneDNNV4Gelu.dag_neg_branch_identity",
+      "depends_on": [],
+      "role": "Exact algebraic equivalence 0 - (-u) ≈ 1 + (-(1 - u))"
+    },
+    {
+      "id": "dag_sign_mask_msb_and_lower",
+      "symbol": "KernelProofs.OneDNNV4Gelu.dag_sign_mask_msb_and_lower",
+      "depends_on": [],
+      "role": "Disjointness of sign mask 0x80000000 and magnitude mask 0x7fffffff"
+    },
+    {
+      "id": "v4_bitshift_trick_all_2pow32",
+      "symbol": "KernelProofs.OneDNNV4Gelu.v4_bitshift_trick_all_2pow32",
+      "depends_on": ["dag_mask_shift_bit", "dag_two_bit", "dag_zero_bit"],
+      "role": "Goal: universal BitVec 32 proof of branchless (sign >>> 1) ^ +2.0f trick"
+    },
+    {
+      "id": "v4_signed_texp_and_base_decode",
+      "symbol": "KernelProofs.OneDNNV4Gelu.v4_signed_texp_and_base_decode",
+      "depends_on": ["v4_bitshift_trick_all_2pow32", "dag_f32_constants_decode", "dag_sign_mask_msb_and_lower"],
+      "role": "Goal: bit-to-Q decoding of v4BaseBits and exact sign transfer of v4SignedTexpBits"
+    },
+    {
+      "id": "v4_algebraic_identity_exact",
+      "symbol": "KernelProofs.OneDNNV4Gelu.v4_algebraic_identity_exact",
+      "depends_on": ["dag_pos_branch_identity", "dag_neg_branch_identity"],
+      "role": "Goal: exact algebraic equivalence of V4 vs classic FMA A&S 7.1.26"
+    },
+    {
+      "id": "v4_negative_tail_fp32_separates_from_classic",
+      "symbol": "KernelProofs.OneDNNV4Gelu.v4_negative_tail_fp32_separates_from_classic",
+      "depends_on": [],
+      "role": "Goal: certified IEEE-754 binary32 RN-even witness at u = 2^-25 separating V4 from classic 1 - fl(1 - u) = 0"
+    },
+    {
+      "id": "v4_neg_zero_bitflow_preserves_neg_zero",
+      "symbol": "KernelProofs.OneDNNV4Gelu.v4_neg_zero_bitflow_preserves_neg_zero",
+      "depends_on": ["v4_bitshift_trick_all_2pow32", "v4_signed_texp_and_base_decode", "dag_f32_constants_decode"],
+      "role": "Goal: derived -0.0f sign bit and zero magnitude from V4 bitflow"
+    }
+  ]
+}

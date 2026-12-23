@@ -1,0 +1,11 @@
+name = "fpcert_lean"
+version = "0.1.0"
+defaultTargets = ["microscaling", "kernel_proofs"]
+
+[[lean_lib]]
+name = "microscaling"
+roots = ["microscaling"]
+
+[[lean_lib]]
+name = "kernel_proofs"
+roots = ["kernel_proofs"]

@@ -1,0 +1,66 @@
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fpcert"
+version = "0.1.0"
+description = "Static and symbolic IEEE-754 and microscaling (NVFP4/MXFP4/FP8/E8M0) verifier for PTX, Triton MLIR, and LLVM IR with Lean 4 structural model certification."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [
+    { name = "Lucas Rodrigues", email = "research@birnayt.com" },
+]
+keywords = [
+    "floating-point",
+    "ieee-754",
+    "ptx",
+    "triton",
+    "llvm-ir",
+    "smt",
+    "z3",
+    "lean4",
+    "microscaling",
+    "nvfp4",
+    "mxfp4",
+    "fp8",
+    "formal-verification",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Compilers",
+    "Topic :: Software Development :: Testing",
+    "Topic :: Scientific/Engineering",
+]
+dependencies = []
+
+[project.optional-dependencies]
+smt = [
+    "z3-solver>=4.12.0",
+    "gmpy2>=2.2.0",
+]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6.0",
+]
+
+[project.scripts]
+fpcert = "fpcert.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"

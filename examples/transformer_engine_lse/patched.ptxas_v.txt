@@ -1,0 +1,11 @@
+ptxas info    : 0 bytes gmem
+ptxas info    : Compiling entry function 'te_lse_exact_kernel' for 'sm_90a'
+ptxas info    : Function properties for te_lse_exact_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 13 registers, used 0 barriers
+ptxas info    : Compile time = 5.717 ms
+ptxas info    : Compiling entry function 'te_lse_diff_kernel' for 'sm_90a'
+ptxas info    : Function properties for te_lse_diff_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 10 registers, used 0 barriers
+ptxas info    : Compile time = 3.075 ms

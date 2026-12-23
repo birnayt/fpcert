@@ -1,0 +1,78 @@
+{
+  "target": "online_softmax_and_rmsnorm_fp_safe",
+  "upstream_reference": "FlashAttention-2 online softmax (exp2 rescaling + masked row guard) + RMSNorm/LayerNorm variance safety",
+  "nodes": [
+    {
+      "id": "dag_pow2_add",
+      "symbol": "KernelProofs.OnlineSoftmaxRMSNorm.dag_pow2_add",
+      "depends_on": [],
+      "role": "Exact integer homomorphism 2^(a + b) ≈ 2^a * 2^b"
+    },
+    {
+      "id": "dag_div_scale_invariant",
+      "symbol": "KernelProofs.OnlineSoftmaxRMSNorm.dag_div_scale_invariant",
+      "depends_on": [],
+      "role": "Scale invariance (c * num) / (c * denom) ≈ num / denom for c > 0"
+    },
+    {
+      "id": "dag_meanSq_nonneg",
+      "symbol": "KernelProofs.OnlineSoftmaxRMSNorm.dag_meanSq_nonneg",
+      "depends_on": [],
+      "role": "Nonnegativity of mean square E[x²] ≥ 0"
+    },
+    {
+      "id": "dag_centeredVar_nonneg",
+      "symbol": "KernelProofs.OnlineSoftmaxRMSNorm.dag_centeredVar_nonneg",
+      "depends_on": [],
+      "role": "Nonnegativity of centered variance E[(x - μ)²] ≥ 0"
+    },
+    {
+      "id": "dag_fp32_uncentered_negative_witness",
+      "symbol": "KernelProofs.OnlineSoftmaxRMSNorm.dag_fp32_uncentered_negative_witness",
+      "depends_on": [],
+      "role": "Full IEEE-754 binary32 normal binade + RN-even counterexample (4097.0f, 4097.5f) with fl(E[x²]) - fl(μ)² = -2 < 0"
+    },
+    {
+      "id": "online_softmax_rescale_in_unit_interval",
+      "symbol": "KernelProofs.OnlineSoftmaxRMSNorm.online_softmax_rescale_in_unit_interval",
+      "depends_on": [],
+      "role": "Goal: online softmax rescaling factor ∈ (0, 1]"
+    },
+    {
+      "id": "online_softmax_shifted_exp_no_overflow",
+      "symbol": "KernelProofs.OnlineSoftmaxRMSNorm.online_softmax_shifted_exp_no_overflow",
+      "depends_on": ["online_softmax_rescale_in_unit_interval"],
+      "role": "Goal: shifted exponents ≤ 0 yield weights ∈ (0, 1]"
+    },
+    {
+      "id": "online_softmax_merge_exact_equivalence",
+      "symbol": "KernelProofs.OnlineSoftmaxRMSNorm.online_softmax_merge_exact_equivalence",
+      "depends_on": ["dag_pow2_add", "dag_div_scale_invariant"],
+      "role": "Goal: online tile merge equals combined unshifted weighted ratio"
+    },
+    {
+      "id": "online_softmax_guarded_masked_row_safe",
+      "symbol": "KernelProofs.OnlineSoftmaxRMSNorm.online_softmax_guarded_masked_row_safe",
+      "depends_on": [],
+      "role": "Goal: guarded zero-denominator row yields 0 and positive row sums to 1"
+    },
+    {
+      "id": "rmsnorm_denom_strictly_positive",
+      "symbol": "KernelProofs.OnlineSoftmaxRMSNorm.rmsnorm_denom_strictly_positive",
+      "depends_on": ["dag_meanSq_nonneg"],
+      "role": "Goal: RMSNorm denominator meanSq + eps > 0"
+    },
+    {
+      "id": "layernorm_centered_variance_nonneg",
+      "symbol": "KernelProofs.OnlineSoftmaxRMSNorm.layernorm_centered_variance_nonneg",
+      "depends_on": ["dag_centeredVar_nonneg"],
+      "role": "Goal: centered LayerNorm variance E[(x - μ)²] ≥ 0 universally"
+    },
+    {
+      "id": "layernorm_uncentered_fp32_negative_witness",
+      "symbol": "KernelProofs.OnlineSoftmaxRMSNorm.layernorm_uncentered_fp32_negative_witness",
+      "depends_on": ["dag_fp32_uncentered_negative_witness"],
+      "role": "Goal: end-to-end certified IEEE-754 binary32 witness showing naive E[x²] - μ² < 0"
+    }
+  ]
+}

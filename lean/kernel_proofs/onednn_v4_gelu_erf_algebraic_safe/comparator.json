@@ -1,0 +1,20 @@
+{
+  "target": "onednn_v4_gelu_erf_algebraic_safe",
+  "challenge_module": "kernel_proofs.onednn_v4_gelu_erf_algebraic_safe.Challenge",
+  "solution_module": "kernel_proofs.onednn_v4_gelu_erf_algebraic_safe.Solution",
+  "shared_defs_module": "kernel_proofs.onednn_v4_gelu_erf_algebraic_safe.Defs",
+  "theorem_names": [
+    "KernelProofs.OneDNNV4Gelu.v4_bitshift_trick_all_2pow32",
+    "KernelProofs.OneDNNV4Gelu.v4_signed_texp_and_base_decode",
+    "KernelProofs.OneDNNV4Gelu.v4_algebraic_identity_exact",
+    "KernelProofs.OneDNNV4Gelu.v4_negative_tail_fp32_separates_from_classic",
+    "KernelProofs.OneDNNV4Gelu.v4_neg_zero_bitflow_preserves_neg_zero"
+  ],
+  "permitted_axioms": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "enable_nanoda": true,
+  "dag_file": "dag.json"
+}

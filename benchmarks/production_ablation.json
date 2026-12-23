@@ -1,0 +1,167 @@
+{
+  "schema_version": "fpcert_production_ablation_v1",
+  "package_version": "0.1.0",
+  "corpus": {
+    "total_ir_units": 270,
+    "triton_ttir_units": 129,
+    "cuda_cpp_ptx_units": 81,
+    "triton_lowered_ptx_units": 60,
+    "note": "Real production IR units compiled from open-source GPU inference and training kernels (zero synthetic lit fixtures). The 60 Triton-lowered .sm90.ptx units are compiled PTX lowerings of a subset of the 129 Triton .ttir units (compiled across sm_90 and gfx942). Because the benchmark spans third-party repositories at pinned commits and some findings remain under coordinated disclosure, aggregate metrics are published here while five public examples are bundled in examples/."
+  },
+  "iterations": {
+    "iter_1_baseline": {
+      "label": "Iteration 1 (baseline)",
+      "ptx_stage_b_resolved": 0,
+      "ptx_stage_b_total": 147,
+      "ptx_sigkill_timeouts": 64,
+      "ptx_overflow_crashes": 3,
+      "z3_exceptions": 1,
+      "triton_ttir_genuine_sat": 0,
+      "triton_ttir_total_sat": 21,
+      "cuda_cpp_ptx_genuine_sat": 0,
+      "cuda_cpp_ptx_total_sat": 0,
+      "triton_ptx_genuine_sat": 0,
+      "triton_ptx_total_sat": 0,
+      "triton_ptx_raw_nan_fps": 0,
+      "overall_genuine_sat": 0,
+      "overall_total_sat": 21,
+      "overall_precision_pct": 0.0,
+      "known_target_rediscovery": "0/5"
+    },
+    "iter_2_cone_slicing": {
+      "label": "Iteration 2 (backward cone slicing + log-gated cancellation)",
+      "ptx_stage_b_resolved": 141,
+      "ptx_stage_b_total": 141,
+      "ptx_sigkill_timeouts": 0,
+      "ptx_overflow_crashes": 0,
+      "z3_exceptions": 1,
+      "triton_ttir_genuine_sat": 4,
+      "triton_ttir_total_sat": 13,
+      "triton_ttir_precision_pct": 30.8,
+      "cuda_cpp_ptx_genuine_sat": 6,
+      "cuda_cpp_ptx_total_sat": 16,
+      "cuda_cpp_ptx_precision_pct": 37.5,
+      "triton_ptx_genuine_sat": 0,
+      "triton_ptx_total_sat": 10,
+      "triton_ptx_precision_pct": 0.0,
+      "triton_ptx_raw_nan_fps": 8,
+      "overall_genuine_sat": 10,
+      "overall_total_sat": 39,
+      "overall_precision_pct": 25.6,
+      "known_target_rediscovery": "3/5"
+    },
+    "iter_3_current": {
+      "label": "Iteration 3 (fpcert 0.1.0: finite float-bit contract + width guard + clamp-to-narrow routing)",
+      "ptx_stage_b_resolved": 141,
+      "ptx_stage_b_total": 141,
+      "ptx_sigkill_timeouts": 0,
+      "ptx_overflow_crashes": 0,
+      "z3_exceptions": 0,
+      "triton_ttir_genuine_sat": 11,
+      "triton_ttir_total_sat": 16,
+      "triton_ttir_precision_pct": 68.75,
+      "cuda_cpp_ptx_genuine_sat": 6,
+      "cuda_cpp_ptx_total_sat": 6,
+      "cuda_cpp_ptx_precision_pct": 100.0,
+      "triton_ptx_genuine_sat": 0,
+      "triton_ptx_total_sat": 6,
+      "triton_ptx_precision_pct": 0.0,
+      "triton_ptx_raw_nan_fps": 0,
+      "overall_genuine_sat": 17,
+      "overall_total_sat": 28,
+      "overall_precision_pct": 60.7,
+      "known_target_rediscovery": "5/5"
+    }
+  },
+  "remaining_false_positives_iter_3": {
+    "total": 11,
+    "by_ir_format": {
+      "triton_ttir": 5,
+      "triton_ptx": 6,
+      "cuda_cpp_ptx": 0
+    },
+    "outside_single_kernel_ir_count": 10,
+    "fpcert_abstraction_gap_count": 1,
+    "root_causes": [
+      {
+        "count": 5,
+        "category": "outside_single_kernel_ir",
+        "cause": "Unmodeled runtime scalar preconditions (host-guaranteed positive scaling factor or nonzero eps)"
+      },
+      {
+        "count": 3,
+        "category": "outside_single_kernel_ir",
+        "cause": "Pre-normalized or cross-kernel invariant inputs (e.g. non-negative variance or probabilities produced by an upstream kernel)"
+      },
+      {
+        "count": 2,
+        "category": "outside_single_kernel_ir",
+        "cause": "Compile-time shape or grid invariants supplied only by Python launcher wrappers"
+      },
+      {
+        "count": 1,
+        "category": "fpcert_abstraction_gap",
+        "cause": "Multi-dimensional masked store predicate over-approximated by Stage A/B"
+      }
+    ]
+  },
+  "bundled_public_examples": [
+    {
+      "example": "examples/trtllm_fp4_converter",
+      "repo": "NVIDIA/TensorRT-LLM",
+      "pr": 24462,
+      "ir_format": "ptx",
+      "status_as_of_2026_12_23": "OPEN (approved by a maintainer, not yet merged)"
+    },
+    {
+      "example": "examples/vllm_silu_mul_quant",
+      "repo": "vllm-project/vllm",
+      "pr": 76940,
+      "ir_format": "ttir",
+      "status_as_of_2026_12_23": "OPEN"
+    },
+    {
+      "example": "examples/sglang_hash_topk",
+      "repo": "sgl-project/sglang",
+      "pr": 60334,
+      "ir_format": "ttir",
+      "status_as_of_2026_12_23": "OPEN (reproduced and verified by a reviewer on 8x H20)"
+    },
+    {
+      "example": "examples/onednn_gelu_erf",
+      "repo": "uxlfoundation/oneDNN",
+      "pr": 6896,
+      "ir_format": "ll",
+      "status_as_of_2026_12_23": "OPEN (approved by a maintainer, not yet merged)"
+    },
+    {
+      "example": "examples/transformer_engine_lse",
+      "repo": "NVIDIA/TransformerEngine",
+      "pr": 4180,
+      "ir_format": "ptx",
+      "status_as_of_2026_12_23": "OPEN"
+    }
+  ],
+  "additional_public_gpu_prs_verified_with_fpcert": [
+    {
+      "repo": "sgl-project/sglang",
+      "pr": 60620,
+      "status_as_of_2026_12_23": "OPEN"
+    },
+    {
+      "repo": "flashinfer-ai/flashinfer",
+      "pr": 11234,
+      "status_as_of_2026_12_23": "OPEN"
+    },
+    {
+      "repo": "pytorch/FBGEMM",
+      "pr": 7088,
+      "status_as_of_2026_12_23": "OPEN"
+    },
+    {
+      "repo": "deepseek-ai/DeepGEMM",
+      "pr": 593,
+      "status_as_of_2026_12_23": "OPEN"
+    }
+  ]
+}

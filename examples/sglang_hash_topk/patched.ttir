@@ -1,0 +1,27 @@
+module {
+  tt.func public @hash_topk_patched(%logits_ptr: !tt.ptr<f32>, %out_ptr: !tt.ptr<f32>) {
+    %c0 = arith.constant 0 : i32
+    %c0f = arith.constant 0.000000e+00 : f32
+    %c1 = arith.constant 1.000000e+00 : f32
+    %c05 = arith.constant 5.000000e-01 : f32
+    %cn15 = arith.constant -1.500000e+01 : f32
+    %c20 = arith.constant 2.000000e+01 : f32
+    %pl = tt.addptr %logits_ptr, %c0 : !tt.ptr<f32>, i32
+    %po = tt.addptr %out_ptr, %c0 : !tt.ptr<f32>, i32
+    %x = tt.load %pl : !tt.ptr<f32>
+    %half = arith.mulf %c05, %x : f32
+    %tail = math.exp %half : f32
+    %ex = math.exp %x : f32
+    %sp_raw = math.log1p %ex : f32
+    %gt20 = arith.cmpf ogt, %x, %c20 : f32
+    %sp = arith.select %gt20, %x, %sp_raw : f32
+    %mid = math.sqrt %sp : f32
+    %lt_n15 = arith.cmpf olt, %x, %cn15 : f32
+    %score = arith.select %lt_n15, %tail, %mid : f32
+    %pos = arith.cmpf ogt, %score, %c0f : f32
+    %denom = arith.select %pos, %score, %c1 : f32
+    %weight = arith.divf %score, %denom : f32
+    tt.store %po, %weight : !tt.ptr<f32>
+    tt.return
+  }
+}

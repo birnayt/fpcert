@@ -1,0 +1,20 @@
+{
+  "target": "fp8_e4m3fn_vs_fnuz_and_reciprocal_scale",
+  "challenge_module": "kernel_proofs.fp8_e4m3fn_vs_fnuz_and_reciprocal_scale.Challenge",
+  "solution_module": "kernel_proofs.fp8_e4m3fn_vs_fnuz_and_reciprocal_scale.Solution",
+  "shared_defs_module": "kernel_proofs.fp8_e4m3fn_vs_fnuz_and_reciprocal_scale.Defs",
+  "theorem_names": [
+    "KernelProofs.FP8ReciprocalAndDivergence.fp8_divergence_0x80_negzero_vs_nan",
+    "KernelProofs.FP8ReciprocalAndDivergence.fp8_divergence_0x7f_0xff_nan_vs_240",
+    "KernelProofs.FP8ReciprocalAndDivergence.fp8_divergence_factor_two_exhaustive",
+    "KernelProofs.FP8ReciprocalAndDivergence.fp8_divergence_range_gap_448_gt_240",
+    "KernelProofs.FP8ReciprocalAndDivergence.fp8_reciprocal_scale_zero_guard_and_exact"
+  ],
+  "permitted_axioms": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "enable_nanoda": true,
+  "dag_file": "dag.json"
+}

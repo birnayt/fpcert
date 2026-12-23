@@ -1,0 +1,31 @@
+module {
+  tt.func public @silu_mul_quant_fp16_patched(%x_ptr: !tt.ptr<f16>, %y_ptr: !tt.ptr<f16>, %out_ptr: !tt.ptr<f8E4M3FN>) {
+    %c0 = arith.constant 0 : i32
+    %c448 = arith.constant 4.480000e+02 : f32
+    %cn448 = arith.constant -4.480000e+02 : f32
+    %cmax16 = arith.constant 6.550400e+04 : f32
+    %cnmax16 = arith.constant -6.550400e+04 : f32
+    %eps = arith.constant 1.000000e-12 : f32
+    %px = tt.addptr %x_ptr, %c0 : !tt.ptr<f16>, i32
+    %py = tt.addptr %y_ptr, %c0 : !tt.ptr<f16>, i32
+    %po = tt.addptr %out_ptr, %c0 : !tt.ptr<f8E4M3FN>, i32
+    %x16 = tt.load %px : !tt.ptr<f16>
+    %y16 = tt.load %py : !tt.ptr<f16>
+    %xf = arith.extf %x16 : f16 to f32
+    %yf = arith.extf %y16 : f16 to f32
+    %prod = arith.mulf %xf, %yf : f32
+    %p1 = arith.maximumf %prod, %cnmax16 : f32
+    %p2 = arith.minimumf %p1, %cmax16 : f32
+    %down = arith.truncf %p2 : f32 to f16
+    %val = arith.extf %down : f16 to f32
+    %aval = math.absf %val : f32
+    %smax = arith.maximumf %aval, %eps : f32
+    %scale = arith.divf %smax, %c448 : f32
+    %q = arith.divf %val, %scale : f32
+    %cl1 = arith.maximumf %q, %cn448 : f32
+    %cl2 = arith.minimumf %cl1, %c448 : f32
+    %fp8 = tt.fp_to_fp %cl2, rounding = rtne : f32 -> f8E4M3FN
+    tt.store %po, %fp8 : !tt.ptr<f8E4M3FN>
+    tt.return
+  }
+}

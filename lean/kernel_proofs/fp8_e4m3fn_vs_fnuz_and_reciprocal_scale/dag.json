@@ -1,0 +1,60 @@
+{
+  "target": "fp8_e4m3fn_vs_fnuz_and_reciprocal_scale",
+  "upstream_reference": "vllm-project/vllm#74695 + FP8 reciprocal zero-scale guard + NVIDIA E4M3FN vs AMD E4M3FNUZ",
+  "nodes": [
+    {
+      "id": "dag_reciprocal_at_zero",
+      "symbol": "KernelProofs.FP8ReciprocalAndDivergence.dag_reciprocal_at_zero",
+      "depends_on": [],
+      "role": "fp8_reciprocal_scale(0) = 0 guard"
+    },
+    {
+      "id": "dag_quant_apply_zero_scale",
+      "symbol": "KernelProofs.FP8ReciprocalAndDivergence.dag_quant_apply_zero_scale",
+      "depends_on": ["dag_reciprocal_at_zero"],
+      "role": "x * fp8_reciprocal_scale(0) = 0 for all x"
+    },
+    {
+      "id": "dag_clamp_zero_both",
+      "symbol": "KernelProofs.FP8ReciprocalAndDivergence.dag_clamp_zero_both",
+      "depends_on": [],
+      "role": "Clamping 0 stays 0 in both E4M3FN and E4M3FNUZ"
+    },
+    {
+      "id": "dag_reciprocal_pos_exact",
+      "symbol": "KernelProofs.FP8ReciprocalAndDivergence.dag_reciprocal_pos_exact",
+      "depends_on": [],
+      "role": "Positive scale exact inverse recovery"
+    },
+    {
+      "id": "fp8_divergence_0x80_negzero_vs_nan",
+      "symbol": "KernelProofs.FP8ReciprocalAndDivergence.fp8_divergence_0x80_negzero_vs_nan",
+      "depends_on": [],
+      "role": "Goal: 0x80 is -0.0 on NVIDIA E4M3FN and NaN on AMD E4M3FNUZ"
+    },
+    {
+      "id": "fp8_divergence_0x7f_0xff_nan_vs_240",
+      "symbol": "KernelProofs.FP8ReciprocalAndDivergence.fp8_divergence_0x7f_0xff_nan_vs_240",
+      "depends_on": [],
+      "role": "Goal: 0x7f/0xff are NaN on NVIDIA and ±240 on AMD"
+    },
+    {
+      "id": "fp8_divergence_factor_two_exhaustive",
+      "symbol": "KernelProofs.FP8ReciprocalAndDivergence.fp8_divergence_factor_two_exhaustive",
+      "depends_on": [],
+      "role": "Goal: exhaustive 256-pattern 2x bias-shift theorem"
+    },
+    {
+      "id": "fp8_divergence_range_gap_448_gt_240",
+      "symbol": "KernelProofs.FP8ReciprocalAndDivergence.fp8_divergence_range_gap_448_gt_240",
+      "depends_on": [],
+      "role": "Goal: dynamic range gap 448 > 240"
+    },
+    {
+      "id": "fp8_reciprocal_scale_zero_guard_and_exact",
+      "symbol": "KernelProofs.FP8ReciprocalAndDivergence.fp8_reciprocal_scale_zero_guard_and_exact",
+      "depends_on": ["dag_reciprocal_at_zero", "dag_quant_apply_zero_scale", "dag_clamp_zero_both", "dag_reciprocal_pos_exact"],
+      "role": "Goal: zero-scale guard + positive-scale exactness"
+    }
+  ]
+}
