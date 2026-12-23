@@ -1,8 +1,10 @@
 """Regression tests for fpcert production IR gap fixes (GAP-02 through GAP-08)."""
 from __future__ import annotations
 
+import json
 import math
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -174,15 +176,25 @@ class TestV310ProductionGapFixes(unittest.TestCase):
         bounds = {"load_8": (1.0, 500.0), "load_9": (1.0, 500.0)}
         for fn in (orig, patched):
             self.assertEqual([n.id for n in fn.nodes if n.op == NumOp.LOAD], list(bounds))
-        prop = "NO_SILENT_SATURATION_CORRUPTION"
-        result = verify_orig_vs_patched_ir(orig, patched, property_name=prop, input_bounds=bounds)
+        # Exercise the actual CLI, including bound parsing, in a fresh Z3 process.
+        def compare(upper):
+            proc = subprocess.run(
+                [sys.executable, "-m", "fpcert.cli", "verify-ir", "--json",
+                 "--orig", str(folder / "orig.ttir"), "--patched", str(folder / "patched.ttir"),
+                 "--property", "NO_SILENT_SATURATION_CORRUPTION",
+                 "--bound", f"load_8=1.0,{upper}", "--bound", f"load_9=1.0,{upper}"],
+                capture_output=True, text=True, timeout=90,
+            )
+            self.assertIn(proc.returncode, (0, 2), proc.stderr)
+            return json.loads(proc.stdout)
+
+        result = compare(500.0)
         self.assertEqual(result["verdict"], "PATCH_VERIFIED_FIX")
         witness = result["fixed_properties"][0]["orig_witness"]
         for name, (lo, hi) in bounds.items():
             self.assertTrue(lo <= witness[name] <= hi)
         # When both inputs are small the original multiplication cannot overflow.
-        small = {key: (1.0, 2.0) for key in bounds}
-        self.assertEqual(verify_property_smt(orig, prop, input_bounds=small).status, "UNSAT")
+        self.assertEqual(compare(2.0)["verdict"], "NO_BUG_IN_ORIG")
 
     def test_fp4_reduced_model_distinguishes_zero_scale_from_zero_maximum(self):
         path = EXAMPLES_DIR / "trtllm_fp4_converter" / "patched.ptx"
