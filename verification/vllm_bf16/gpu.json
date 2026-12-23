@@ -1,0 +1,2029 @@
+{
+  "determinism_check": {
+    "extreme_realistic_w2_hashes_match": true,
+    "normal_realistic_hashes_match": true
+  },
+  "elapsed_sec": 3.61,
+  "environment": {
+    "VLLM_USE_DEEP_GEMM_E8M0": "1",
+    "compute_capability": [
+      9,
+      0
+    ],
+    "cuda_version": "13.2",
+    "device_name": "NVIDIA H200",
+    "enable_swap_ab_64_128": false,
+    "fused_moe_py_sha256": "42823bace6b83907529adbe6380ac332862e188a4281565f93b8e6057cdd6d5b",
+    "is_deep_gemm_e8m0_used": true,
+    "nvidia_smi": "620.70.10, NVIDIA H200, 143771 MiB",
+    "realistic_w2_scale_stats": {
+      "max": 0.0002705935330595821,
+      "median": 0.000182861287612468,
+      "min": 0.00015335853095166385
+    },
+    "shape": {
+      "E": 256,
+      "M": 1024,
+      "block_shape": [
+        128,
+        128
+      ],
+      "dtype": "bfloat16",
+      "hidden": 7168,
+      "local_intermediate": 256,
+      "top_k": 8,
+      "vocab": 4096
+    },
+    "torch_version": "2.14.0+cu132",
+    "triton_moe_py_sha256": "c09901fdbf594bc6d4760c546e77b4c32f2226a48b31db2048a2cb15472bf69c",
+    "triton_version": "3.8.0",
+    "vllm_version": "0.35.0"
+  },
+  "scale_sweep": {
+    "2^-1": {
+      "gemm2_tok0_slot0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 0,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 7168,
+        "shape": [
+          7168
+        ]
+      },
+      "logits_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 4096,
+        "neg_inf": 0,
+        "numel": 4096,
+        "pos_inf": 0,
+        "shape": [
+          4096
+        ]
+      },
+      "moe_sum_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 0,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 7168,
+        "shape": [
+          7168
+        ]
+      },
+      "rmsnorm_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 7168,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 0,
+        "shape": [
+          7168
+        ]
+      },
+      "swap_ab_used": false,
+      "w2_scale": 0.5
+    },
+    "2^-10": {
+      "gemm2_tok0_slot0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 0,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 7168,
+        "shape": [
+          7168
+        ]
+      },
+      "logits_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 4096,
+        "neg_inf": 0,
+        "numel": 4096,
+        "pos_inf": 0,
+        "shape": [
+          4096
+        ]
+      },
+      "moe_sum_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 0,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 7168,
+        "shape": [
+          7168
+        ]
+      },
+      "rmsnorm_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 7168,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 0,
+        "shape": [
+          7168
+        ]
+      },
+      "swap_ab_used": false,
+      "w2_scale": 0.0009765625
+    },
+    "2^-16": {
+      "gemm2_tok0_slot0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 0,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 7168,
+        "shape": [
+          7168
+        ]
+      },
+      "logits_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 4096,
+        "neg_inf": 0,
+        "numel": 4096,
+        "pos_inf": 0,
+        "shape": [
+          4096
+        ]
+      },
+      "moe_sum_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 0,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 7168,
+        "shape": [
+          7168
+        ]
+      },
+      "rmsnorm_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 7168,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 0,
+        "shape": [
+          7168
+        ]
+      },
+      "swap_ab_used": false,
+      "w2_scale": 1.52587890625e-05
+    },
+    "2^-24": {
+      "gemm2_tok0_slot0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 0,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 7168,
+        "shape": [
+          7168
+        ]
+      },
+      "logits_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 4096,
+        "neg_inf": 0,
+        "numel": 4096,
+        "pos_inf": 0,
+        "shape": [
+          4096
+        ]
+      },
+      "moe_sum_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 0,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 7168,
+        "shape": [
+          7168
+        ]
+      },
+      "rmsnorm_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 7168,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 0,
+        "shape": [
+          7168
+        ]
+      },
+      "swap_ab_used": false,
+      "w2_scale": 5.960464477539063e-08
+    },
+    "2^-4": {
+      "gemm2_tok0_slot0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 0,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 7168,
+        "shape": [
+          7168
+        ]
+      },
+      "logits_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 4096,
+        "neg_inf": 0,
+        "numel": 4096,
+        "pos_inf": 0,
+        "shape": [
+          4096
+        ]
+      },
+      "moe_sum_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 0,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 7168,
+        "shape": [
+          7168
+        ]
+      },
+      "rmsnorm_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 7168,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 0,
+        "shape": [
+          7168
+        ]
+      },
+      "swap_ab_used": false,
+      "w2_scale": 0.0625
+    },
+    "2^-8": {
+      "gemm2_tok0_slot0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 0,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 7168,
+        "shape": [
+          7168
+        ]
+      },
+      "logits_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 4096,
+        "neg_inf": 0,
+        "numel": 4096,
+        "pos_inf": 0,
+        "shape": [
+          4096
+        ]
+      },
+      "moe_sum_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 0,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 7168,
+        "shape": [
+          7168
+        ]
+      },
+      "rmsnorm_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 7168,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 0,
+        "shape": [
+          7168
+        ]
+      },
+      "swap_ab_used": false,
+      "w2_scale": 0.00390625
+    },
+    "2^0": {
+      "gemm2_tok0_slot0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 0,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 7168,
+        "shape": [
+          7168
+        ]
+      },
+      "logits_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 4096,
+        "neg_inf": 0,
+        "numel": 4096,
+        "pos_inf": 0,
+        "shape": [
+          4096
+        ]
+      },
+      "moe_sum_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 0,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 7168,
+        "shape": [
+          7168
+        ]
+      },
+      "rmsnorm_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 7168,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 0,
+        "shape": [
+          7168
+        ]
+      },
+      "swap_ab_used": false,
+      "w2_scale": 1.0
+    }
+  },
+  "scenarios": {
+    "extreme_e2e_gemm1_realistic_w2": {
+      "pr76940": {
+        "cache1_target_gate0": 2.060847189484739e+19,
+        "cache1_target_up0": 2.060847189484739e+19,
+        "down_config": {
+          "BLOCK_SIZE_K": 128,
+          "BLOCK_SIZE_M": 64,
+          "BLOCK_SIZE_N": 128,
+          "GROUP_SIZE_M": 64,
+          "num_stages": 3,
+          "num_warps": 4
+        },
+        "gemm1_c_is_sorted": true,
+        "gemm2_a_is_sorted": true,
+        "gemm2_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 58662912,
+          "max_abs_finite": 0.400390625,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 58662912,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            8,
+            7168
+          ]
+        },
+        "gemm2_tok0_all_slots": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 28554,
+          "neg_inf": 14355,
+          "numel": 57344,
+          "pos_inf": 14435,
+          "shape": [
+            8,
+            7168
+          ]
+        },
+        "gemm2_tok0_slot0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 3596,
+          "neg_inf": 1826,
+          "numel": 7168,
+          "pos_inf": 1746,
+          "shape": [
+            7168
+          ]
+        },
+        "hashes": {
+          "logits_sha256": "1068da7bde1d81282d1cd7fde54a70e4a2d8a218b78adf8e85343c12271d2b57",
+          "moe_out_sha256": "27e5b997d10ea12110e1f1fbc014475e29b81fc6039622ea843fd18b6b9eac51",
+          "normed_sha256": "e372eb07f3f730cfe5d00b400d047cb4161f36d8d54c3f64f05fafbf0636b272"
+        },
+        "logits_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 4190208,
+          "max_abs_finite": 8.625,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 4190208,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            4096
+          ]
+        },
+        "logits_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 4096,
+          "neg_inf": 0,
+          "numel": 4096,
+          "pos_inf": 0,
+          "shape": [
+            4096
+          ]
+        },
+        "logits_tok0_argmax": null,
+        "moe_sum_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 7332864,
+          "max_abs_finite": 0.400390625,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7332864,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            7168
+          ]
+        },
+        "moe_sum_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 7168,
+          "neg_inf": 0,
+          "numel": 7168,
+          "pos_inf": 0,
+          "shape": [
+            7168
+          ]
+        },
+        "quant_target_row": {
+          "group0_scale_f32": 1.329227995784916e+36,
+          "group0_scale_hex": "0x7b800000",
+          "lane0_fp8_byte": "0x78",
+          "lane0_fp8_val": 256.0,
+          "manual_dequant_lane0_is_nan": false,
+          "manual_dequant_lane0_is_posinf": true,
+          "manual_dequant_neighbors_finite": 59,
+          "manual_dequant_neighbors_nan": 0,
+          "q_neighbors_nan": 0
+        },
+        "rmsnorm_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 7332864,
+          "max_abs_finite": 5.375,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7332864,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            7168
+          ]
+        },
+        "rmsnorm_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 7168,
+          "neg_inf": 0,
+          "numel": 7168,
+          "pos_inf": 0,
+          "shape": [
+            7168
+          ]
+        },
+        "scenario": "extreme_e2e_gemm1_realistic_w2",
+        "silu_sorted_called": true,
+        "swap_ab_used": false,
+        "target_sorted_row": 10,
+        "variant": "pr76940"
+      },
+      "v0.35.0": {
+        "cache1_target_gate0": 2.060847189484739e+19,
+        "cache1_target_up0": 2.060847189484739e+19,
+        "down_config": {
+          "BLOCK_SIZE_K": 128,
+          "BLOCK_SIZE_M": 64,
+          "BLOCK_SIZE_N": 128,
+          "GROUP_SIZE_M": 64,
+          "num_stages": 3,
+          "num_warps": 4
+        },
+        "gemm1_c_is_sorted": true,
+        "gemm2_a_is_sorted": true,
+        "gemm2_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 58662912,
+          "max_abs_finite": 0.400390625,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 58662912,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            8,
+            7168
+          ]
+        },
+        "gemm2_tok0_all_slots": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 28714,
+          "neg_inf": 14357,
+          "numel": 57344,
+          "pos_inf": 14273,
+          "shape": [
+            8,
+            7168
+          ]
+        },
+        "gemm2_tok0_slot0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 3575,
+          "neg_inf": 1759,
+          "numel": 7168,
+          "pos_inf": 1834,
+          "shape": [
+            7168
+          ]
+        },
+        "hashes": {
+          "logits_sha256": "1068da7bde1d81282d1cd7fde54a70e4a2d8a218b78adf8e85343c12271d2b57",
+          "moe_out_sha256": "27e5b997d10ea12110e1f1fbc014475e29b81fc6039622ea843fd18b6b9eac51",
+          "normed_sha256": "e372eb07f3f730cfe5d00b400d047cb4161f36d8d54c3f64f05fafbf0636b272"
+        },
+        "logits_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 4190208,
+          "max_abs_finite": 8.625,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 4190208,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            4096
+          ]
+        },
+        "logits_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 4096,
+          "neg_inf": 0,
+          "numel": 4096,
+          "pos_inf": 0,
+          "shape": [
+            4096
+          ]
+        },
+        "logits_tok0_argmax": null,
+        "moe_sum_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 7332864,
+          "max_abs_finite": 0.400390625,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7332864,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            7168
+          ]
+        },
+        "moe_sum_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 7168,
+          "neg_inf": 0,
+          "numel": 7168,
+          "pos_inf": 0,
+          "shape": [
+            7168
+          ]
+        },
+        "quant_target_row": {
+          "group0_scale_f32": "inf",
+          "group0_scale_hex": "0x7f800000",
+          "lane0_fp8_byte": "0xfe",
+          "lane0_fp8_val": -448.0,
+          "manual_dequant_lane0_is_nan": false,
+          "manual_dequant_lane0_is_posinf": false,
+          "manual_dequant_neighbors_finite": 0,
+          "manual_dequant_neighbors_nan": 59,
+          "q_neighbors_nan": 0
+        },
+        "rmsnorm_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 7332864,
+          "max_abs_finite": 5.375,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7332864,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            7168
+          ]
+        },
+        "rmsnorm_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 7168,
+          "neg_inf": 0,
+          "numel": 7168,
+          "pos_inf": 0,
+          "shape": [
+            7168
+          ]
+        },
+        "scenario": "extreme_e2e_gemm1_realistic_w2",
+        "silu_sorted_called": true,
+        "swap_ab_used": false,
+        "target_sorted_row": 17,
+        "variant": "v0.35.0"
+      }
+    },
+    "extreme_injected_realistic_w2": {
+      "pr76940": {
+        "cache1_target_gate0": 2.0032011142543966e+19,
+        "cache1_target_up0": 2.0032011142543966e+19,
+        "down_config": {
+          "BLOCK_SIZE_K": 128,
+          "BLOCK_SIZE_M": 64,
+          "BLOCK_SIZE_N": 128,
+          "GROUP_SIZE_M": 64,
+          "num_stages": 3,
+          "num_warps": 4
+        },
+        "gemm1_c_is_sorted": true,
+        "gemm2_a_is_sorted": true,
+        "gemm2_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 58662912,
+          "max_abs_finite": 0.017578125,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 58662912,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            8,
+            7168
+          ]
+        },
+        "gemm2_tok0_all_slots": {
+          "dtype": "torch.bfloat16",
+          "finite": 50237,
+          "max_abs_finite": 6.003593242680894e+33,
+          "nan": 0,
+          "neg_inf": 3605,
+          "numel": 57344,
+          "pos_inf": 3502,
+          "shape": [
+            8,
+            7168
+          ]
+        },
+        "gemm2_tok0_slot0": {
+          "dtype": "torch.bfloat16",
+          "finite": 61,
+          "max_abs_finite": 6.003593242680894e+33,
+          "nan": 0,
+          "neg_inf": 3605,
+          "numel": 7168,
+          "pos_inf": 3502,
+          "shape": [
+            7168
+          ]
+        },
+        "hashes": {
+          "logits_sha256": "5b16225eb47ea98bacdf9ba7dac4b0e8f5a384b4d82f1a041c9ec47b133d49ea",
+          "moe_out_sha256": "f5dabc8276973e26f40da54249f24e8f1c844aa61c4329002b1bb9ac2e22209b",
+          "normed_sha256": "284890c04a283b46e043ae973f1eeed52c8f049f229bd1ed708e8226c56d57d9"
+        },
+        "logits_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 4190208,
+          "max_abs_finite": 8.625,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 4190208,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            4096
+          ]
+        },
+        "logits_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 4096,
+          "neg_inf": 0,
+          "numel": 4096,
+          "pos_inf": 0,
+          "shape": [
+            4096
+          ]
+        },
+        "logits_tok0_argmax": null,
+        "moe_sum_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 7332864,
+          "max_abs_finite": 0.01806640625,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7332864,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            7168
+          ]
+        },
+        "moe_sum_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 61,
+          "max_abs_finite": 6.003593242680894e+33,
+          "nan": 0,
+          "neg_inf": 3605,
+          "numel": 7168,
+          "pos_inf": 3502,
+          "shape": [
+            7168
+          ]
+        },
+        "quant_target_row": {
+          "group0_scale_f32": 1.329227995784916e+36,
+          "group0_scale_hex": "0x7b800000",
+          "lane0_fp8_byte": "0x78",
+          "lane0_fp8_val": 256.0,
+          "manual_dequant_lane0_is_nan": false,
+          "manual_dequant_lane0_is_posinf": true,
+          "manual_dequant_neighbors_finite": 127,
+          "manual_dequant_neighbors_nan": 0,
+          "q_neighbors_nan": 0
+        },
+        "rmsnorm_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 7332864,
+          "max_abs_finite": 5.34375,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7332864,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            7168
+          ]
+        },
+        "rmsnorm_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 61,
+          "max_abs_finite": 0.0,
+          "nan": 7107,
+          "neg_inf": 0,
+          "numel": 7168,
+          "pos_inf": 0,
+          "shape": [
+            7168
+          ]
+        },
+        "scenario": "extreme_injected_realistic_w2",
+        "silu_sorted_called": true,
+        "swap_ab_used": false,
+        "target_sorted_row": 17,
+        "variant": "pr76940"
+      },
+      "v0.35.0": {
+        "cache1_target_gate0": 2.0032011142543966e+19,
+        "cache1_target_up0": 2.0032011142543966e+19,
+        "down_config": {
+          "BLOCK_SIZE_K": 128,
+          "BLOCK_SIZE_M": 64,
+          "BLOCK_SIZE_N": 128,
+          "GROUP_SIZE_M": 64,
+          "num_stages": 3,
+          "num_warps": 4
+        },
+        "gemm1_c_is_sorted": true,
+        "gemm2_a_is_sorted": true,
+        "gemm2_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 58662912,
+          "max_abs_finite": 0.017578125,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 58662912,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            8,
+            7168
+          ]
+        },
+        "gemm2_tok0_all_slots": {
+          "dtype": "torch.bfloat16",
+          "finite": 50176,
+          "max_abs_finite": 0.0029754638671875,
+          "nan": 0,
+          "neg_inf": 3530,
+          "numel": 57344,
+          "pos_inf": 3638,
+          "shape": [
+            8,
+            7168
+          ]
+        },
+        "gemm2_tok0_slot0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 0,
+          "neg_inf": 3530,
+          "numel": 7168,
+          "pos_inf": 3638,
+          "shape": [
+            7168
+          ]
+        },
+        "hashes": {
+          "logits_sha256": "5b16225eb47ea98bacdf9ba7dac4b0e8f5a384b4d82f1a041c9ec47b133d49ea",
+          "moe_out_sha256": "9890847a60c670af8d3da0ef4fb242d5d481e44957a9025863cd30b9bd612a7d",
+          "normed_sha256": "b47b7471820c79c5bf05713a48f18ac74a148249fde9a6d3dbe43da2ef1fda8b"
+        },
+        "logits_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 4190208,
+          "max_abs_finite": 8.625,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 4190208,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            4096
+          ]
+        },
+        "logits_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 4096,
+          "neg_inf": 0,
+          "numel": 4096,
+          "pos_inf": 0,
+          "shape": [
+            4096
+          ]
+        },
+        "logits_tok0_argmax": null,
+        "moe_sum_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 7332864,
+          "max_abs_finite": 0.01806640625,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7332864,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            7168
+          ]
+        },
+        "moe_sum_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 0,
+          "neg_inf": 3530,
+          "numel": 7168,
+          "pos_inf": 3638,
+          "shape": [
+            7168
+          ]
+        },
+        "quant_target_row": {
+          "group0_scale_f32": "inf",
+          "group0_scale_hex": "0x7f800000",
+          "lane0_fp8_byte": "0xfe",
+          "lane0_fp8_val": -448.0,
+          "manual_dequant_lane0_is_nan": false,
+          "manual_dequant_lane0_is_posinf": false,
+          "manual_dequant_neighbors_finite": 0,
+          "manual_dequant_neighbors_nan": 127,
+          "q_neighbors_nan": 0
+        },
+        "rmsnorm_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 7332864,
+          "max_abs_finite": 5.34375,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7332864,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            7168
+          ]
+        },
+        "rmsnorm_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 7168,
+          "neg_inf": 0,
+          "numel": 7168,
+          "pos_inf": 0,
+          "shape": [
+            7168
+          ]
+        },
+        "scenario": "extreme_injected_realistic_w2",
+        "silu_sorted_called": true,
+        "swap_ab_used": false,
+        "target_sorted_row": 10,
+        "variant": "v0.35.0"
+      }
+    },
+    "extreme_injected_unit_w2_mixed": {
+      "pr76940": {
+        "cache1_target_gate0": 2.0032011142543966e+19,
+        "cache1_target_up0": 2.0032011142543966e+19,
+        "down_config": {
+          "BLOCK_SIZE_K": 128,
+          "BLOCK_SIZE_M": 64,
+          "BLOCK_SIZE_N": 128,
+          "GROUP_SIZE_M": 64,
+          "num_stages": 3,
+          "num_warps": 4
+        },
+        "gemm1_c_is_sorted": true,
+        "gemm2_a_is_sorted": true,
+        "gemm2_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 58662912,
+          "max_abs_finite": 0.09033203125,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 58662912,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            8,
+            7168
+          ]
+        },
+        "gemm2_tok0_all_slots": {
+          "dtype": "torch.bfloat16",
+          "finite": 50176,
+          "max_abs_finite": 0.0029754638671875,
+          "nan": 0,
+          "neg_inf": 3584,
+          "numel": 57344,
+          "pos_inf": 3584,
+          "shape": [
+            8,
+            7168
+          ]
+        },
+        "gemm2_tok0_slot0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 0,
+          "neg_inf": 3584,
+          "numel": 7168,
+          "pos_inf": 3584,
+          "shape": [
+            7168
+          ]
+        },
+        "hashes": {
+          "logits_sha256": "9986d230961b0b3c482335b4233e4ca312f48fc3ba88a17dbb94f88ae89c3515",
+          "moe_out_sha256": "4ef0b46368979c6dec369f4fe115851e2f9529eb328f26ebfae9805fd411ef1c",
+          "normed_sha256": "b54d79db8301f4f0394060096152ae017a4c4b20b61362f40bde427e47da0ffc"
+        },
+        "logits_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 4190208,
+          "max_abs_finite": 8.625,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 4190208,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            4096
+          ]
+        },
+        "logits_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 4096,
+          "neg_inf": 0,
+          "numel": 4096,
+          "pos_inf": 0,
+          "shape": [
+            4096
+          ]
+        },
+        "logits_tok0_argmax": null,
+        "moe_sum_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 7332864,
+          "max_abs_finite": 0.09375,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7332864,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            7168
+          ]
+        },
+        "moe_sum_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 0,
+          "neg_inf": 3584,
+          "numel": 7168,
+          "pos_inf": 3584,
+          "shape": [
+            7168
+          ]
+        },
+        "quant_target_row": {
+          "group0_scale_f32": 1.329227995784916e+36,
+          "group0_scale_hex": "0x7b800000",
+          "lane0_fp8_byte": "0x78",
+          "lane0_fp8_val": 256.0,
+          "manual_dequant_lane0_is_nan": false,
+          "manual_dequant_lane0_is_posinf": true,
+          "manual_dequant_neighbors_finite": 127,
+          "manual_dequant_neighbors_nan": 0,
+          "q_neighbors_nan": 0
+        },
+        "rmsnorm_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 7332864,
+          "max_abs_finite": 5.34375,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7332864,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            7168
+          ]
+        },
+        "rmsnorm_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 7168,
+          "neg_inf": 0,
+          "numel": 7168,
+          "pos_inf": 0,
+          "shape": [
+            7168
+          ]
+        },
+        "scenario": "extreme_injected_unit_w2_mixed",
+        "silu_sorted_called": true,
+        "swap_ab_used": false,
+        "target_sorted_row": 18,
+        "variant": "pr76940"
+      },
+      "v0.35.0": {
+        "cache1_target_gate0": 2.0032011142543966e+19,
+        "cache1_target_up0": 2.0032011142543966e+19,
+        "down_config": {
+          "BLOCK_SIZE_K": 128,
+          "BLOCK_SIZE_M": 64,
+          "BLOCK_SIZE_N": 128,
+          "GROUP_SIZE_M": 64,
+          "num_stages": 3,
+          "num_warps": 4
+        },
+        "gemm1_c_is_sorted": true,
+        "gemm2_a_is_sorted": true,
+        "gemm2_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 58662912,
+          "max_abs_finite": 0.09033203125,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 58662912,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            8,
+            7168
+          ]
+        },
+        "gemm2_tok0_all_slots": {
+          "dtype": "torch.bfloat16",
+          "finite": 50176,
+          "max_abs_finite": 0.0029754638671875,
+          "nan": 0,
+          "neg_inf": 3584,
+          "numel": 57344,
+          "pos_inf": 3584,
+          "shape": [
+            8,
+            7168
+          ]
+        },
+        "gemm2_tok0_slot0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 0,
+          "neg_inf": 3584,
+          "numel": 7168,
+          "pos_inf": 3584,
+          "shape": [
+            7168
+          ]
+        },
+        "hashes": {
+          "logits_sha256": "9986d230961b0b3c482335b4233e4ca312f48fc3ba88a17dbb94f88ae89c3515",
+          "moe_out_sha256": "2193fe70a2f1b6f9772e40305e002ad12266f87c814c8d2942b1abfb9e70e4ed",
+          "normed_sha256": "b54d79db8301f4f0394060096152ae017a4c4b20b61362f40bde427e47da0ffc"
+        },
+        "logits_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 4190208,
+          "max_abs_finite": 8.625,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 4190208,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            4096
+          ]
+        },
+        "logits_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 4096,
+          "neg_inf": 0,
+          "numel": 4096,
+          "pos_inf": 0,
+          "shape": [
+            4096
+          ]
+        },
+        "logits_tok0_argmax": null,
+        "moe_sum_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 7332864,
+          "max_abs_finite": 0.09375,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7332864,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            7168
+          ]
+        },
+        "moe_sum_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 0,
+          "neg_inf": 3584,
+          "numel": 7168,
+          "pos_inf": 3584,
+          "shape": [
+            7168
+          ]
+        },
+        "quant_target_row": {
+          "group0_scale_f32": "inf",
+          "group0_scale_hex": "0x7f800000",
+          "lane0_fp8_byte": "0xfe",
+          "lane0_fp8_val": -448.0,
+          "manual_dequant_lane0_is_nan": false,
+          "manual_dequant_lane0_is_posinf": false,
+          "manual_dequant_neighbors_finite": 0,
+          "manual_dequant_neighbors_nan": 127,
+          "q_neighbors_nan": 0
+        },
+        "rmsnorm_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 7332864,
+          "max_abs_finite": 5.34375,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7332864,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            7168
+          ]
+        },
+        "rmsnorm_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 7168,
+          "neg_inf": 0,
+          "numel": 7168,
+          "pos_inf": 0,
+          "shape": [
+            7168
+          ]
+        },
+        "scenario": "extreme_injected_unit_w2_mixed",
+        "silu_sorted_called": true,
+        "swap_ab_used": false,
+        "target_sorted_row": 16,
+        "variant": "v0.35.0"
+      }
+    },
+    "extreme_injected_unit_w2_pos": {
+      "pr76940": {
+        "cache1_target_gate0": 2.0032011142543966e+19,
+        "cache1_target_up0": 2.0032011142543966e+19,
+        "down_config": {
+          "BLOCK_SIZE_K": 128,
+          "BLOCK_SIZE_M": 64,
+          "BLOCK_SIZE_N": 128,
+          "GROUP_SIZE_M": 64,
+          "num_stages": 3,
+          "num_warps": 4
+        },
+        "gemm1_c_is_sorted": true,
+        "gemm2_a_is_sorted": true,
+        "gemm2_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 58662912,
+          "max_abs_finite": 0.0908203125,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 58662912,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            8,
+            7168
+          ]
+        },
+        "gemm2_tok0_all_slots": {
+          "dtype": "torch.bfloat16",
+          "finite": 50176,
+          "max_abs_finite": 0.0029754638671875,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 57344,
+          "pos_inf": 7168,
+          "shape": [
+            8,
+            7168
+          ]
+        },
+        "gemm2_tok0_slot0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7168,
+          "pos_inf": 7168,
+          "shape": [
+            7168
+          ]
+        },
+        "hashes": {
+          "logits_sha256": "b17b3bf3a69c24185fe609d386d99eba123c60b4a87e3c6fdc76274057d35d0e",
+          "moe_out_sha256": "aee398c155f85d28e25f9980e38a937cb12fa742cf4921d35d3b4a722c6f5994",
+          "normed_sha256": "ef357e931eff8a484cadeab671337cd611c065e7a8734b0f98069320c50853c6"
+        },
+        "logits_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 4190208,
+          "max_abs_finite": 8.625,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 4190208,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            4096
+          ]
+        },
+        "logits_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 4096,
+          "neg_inf": 0,
+          "numel": 4096,
+          "pos_inf": 0,
+          "shape": [
+            4096
+          ]
+        },
+        "logits_tok0_argmax": null,
+        "moe_sum_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 7332864,
+          "max_abs_finite": 0.09375,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7332864,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            7168
+          ]
+        },
+        "moe_sum_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7168,
+          "pos_inf": 7168,
+          "shape": [
+            7168
+          ]
+        },
+        "quant_target_row": {
+          "group0_scale_f32": 1.329227995784916e+36,
+          "group0_scale_hex": "0x7b800000",
+          "lane0_fp8_byte": "0x78",
+          "lane0_fp8_val": 256.0,
+          "manual_dequant_lane0_is_nan": false,
+          "manual_dequant_lane0_is_posinf": true,
+          "manual_dequant_neighbors_finite": 127,
+          "manual_dequant_neighbors_nan": 0,
+          "q_neighbors_nan": 0
+        },
+        "rmsnorm_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 7332864,
+          "max_abs_finite": 5.34375,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7332864,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            7168
+          ]
+        },
+        "rmsnorm_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 7168,
+          "neg_inf": 0,
+          "numel": 7168,
+          "pos_inf": 0,
+          "shape": [
+            7168
+          ]
+        },
+        "scenario": "extreme_injected_unit_w2_pos",
+        "silu_sorted_called": true,
+        "swap_ab_used": false,
+        "target_sorted_row": 26,
+        "variant": "pr76940"
+      },
+      "v0.35.0": {
+        "cache1_target_gate0": 2.0032011142543966e+19,
+        "cache1_target_up0": 2.0032011142543966e+19,
+        "down_config": {
+          "BLOCK_SIZE_K": 128,
+          "BLOCK_SIZE_M": 64,
+          "BLOCK_SIZE_N": 128,
+          "GROUP_SIZE_M": 64,
+          "num_stages": 3,
+          "num_warps": 4
+        },
+        "gemm1_c_is_sorted": true,
+        "gemm2_a_is_sorted": true,
+        "gemm2_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 58662912,
+          "max_abs_finite": 0.0908203125,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 58662912,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            8,
+            7168
+          ]
+        },
+        "gemm2_tok0_all_slots": {
+          "dtype": "torch.bfloat16",
+          "finite": 50176,
+          "max_abs_finite": 0.0029754638671875,
+          "nan": 0,
+          "neg_inf": 7168,
+          "numel": 57344,
+          "pos_inf": 0,
+          "shape": [
+            8,
+            7168
+          ]
+        },
+        "gemm2_tok0_slot0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 0,
+          "neg_inf": 7168,
+          "numel": 7168,
+          "pos_inf": 0,
+          "shape": [
+            7168
+          ]
+        },
+        "hashes": {
+          "logits_sha256": "b17b3bf3a69c24185fe609d386d99eba123c60b4a87e3c6fdc76274057d35d0e",
+          "moe_out_sha256": "8a5cbbb5a0f7ef944bc69ac5c5b6ea31c3e762df76c007468e51e96349522015",
+          "normed_sha256": "ef357e931eff8a484cadeab671337cd611c065e7a8734b0f98069320c50853c6"
+        },
+        "logits_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 4190208,
+          "max_abs_finite": 8.625,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 4190208,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            4096
+          ]
+        },
+        "logits_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 4096,
+          "neg_inf": 0,
+          "numel": 4096,
+          "pos_inf": 0,
+          "shape": [
+            4096
+          ]
+        },
+        "logits_tok0_argmax": null,
+        "moe_sum_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 7332864,
+          "max_abs_finite": 0.09375,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7332864,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            7168
+          ]
+        },
+        "moe_sum_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 0,
+          "neg_inf": 7168,
+          "numel": 7168,
+          "pos_inf": 0,
+          "shape": [
+            7168
+          ]
+        },
+        "quant_target_row": {
+          "group0_scale_f32": "inf",
+          "group0_scale_hex": "0x7f800000",
+          "lane0_fp8_byte": "0xfe",
+          "lane0_fp8_val": -448.0,
+          "manual_dequant_lane0_is_nan": false,
+          "manual_dequant_lane0_is_posinf": false,
+          "manual_dequant_neighbors_finite": 0,
+          "manual_dequant_neighbors_nan": 127,
+          "q_neighbors_nan": 0
+        },
+        "rmsnorm_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 7332864,
+          "max_abs_finite": 5.34375,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7332864,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            7168
+          ]
+        },
+        "rmsnorm_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 0,
+          "max_abs_finite": null,
+          "nan": 7168,
+          "neg_inf": 0,
+          "numel": 7168,
+          "pos_inf": 0,
+          "shape": [
+            7168
+          ]
+        },
+        "scenario": "extreme_injected_unit_w2_pos",
+        "silu_sorted_called": true,
+        "swap_ab_used": false,
+        "target_sorted_row": 15,
+        "variant": "v0.35.0"
+      }
+    },
+    "normal_realistic": {
+      "bitwise_equal": {
+        "logits": true,
+        "moe_out": true,
+        "normed": true
+      },
+      "pr76940": {
+        "cache1_target_gate0": -0.283203125,
+        "cache1_target_up0": -0.00164794921875,
+        "down_config": {
+          "BLOCK_SIZE_K": 128,
+          "BLOCK_SIZE_M": 64,
+          "BLOCK_SIZE_N": 128,
+          "GROUP_SIZE_M": 64,
+          "num_stages": 3,
+          "num_warps": 4
+        },
+        "gemm1_c_is_sorted": true,
+        "gemm2_a_is_sorted": true,
+        "gemm2_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 58662912,
+          "max_abs_finite": 0.017578125,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 58662912,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            8,
+            7168
+          ]
+        },
+        "gemm2_tok0_all_slots": {
+          "dtype": "torch.bfloat16",
+          "finite": 57344,
+          "max_abs_finite": 0.0029754638671875,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 57344,
+          "pos_inf": 0,
+          "shape": [
+            8,
+            7168
+          ]
+        },
+        "gemm2_tok0_slot0": {
+          "dtype": "torch.bfloat16",
+          "finite": 7168,
+          "max_abs_finite": 0.00180816650390625,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7168,
+          "pos_inf": 0,
+          "shape": [
+            7168
+          ]
+        },
+        "hashes": {
+          "logits_sha256": "6b7f50487afd7d00835a9fee6955b9247d2a9be782aedebb02e7c825e3c677d9",
+          "moe_out_sha256": "e3482770c89ab2844491aeb6ea78745f9f1a6b52161d8a474ce92a6a5f6e289f",
+          "normed_sha256": "f3f685de14b70a8b4080de9ff9bb6cf438be6f48db4a574dbda68ea03e53336f"
+        },
+        "logits_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 4190208,
+          "max_abs_finite": 8.625,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 4190208,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            4096
+          ]
+        },
+        "logits_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 4096,
+          "max_abs_finite": 6.375,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 4096,
+          "pos_inf": 0,
+          "shape": [
+            4096
+          ]
+        },
+        "logits_tok0_argmax": 1555,
+        "moe_sum_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 7332864,
+          "max_abs_finite": 0.01806640625,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7332864,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            7168
+          ]
+        },
+        "moe_sum_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 7168,
+          "max_abs_finite": 0.006561279296875,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7168,
+          "pos_inf": 0,
+          "shape": [
+            7168
+          ]
+        },
+        "quant_target_row": {
+          "group0_scale_f32": 0.000244140625,
+          "group0_scale_hex": "0x39800000",
+          "lane0_fp8_byte": "0x35",
+          "lane0_fp8_val": 0.8125,
+          "manual_dequant_lane0_is_nan": false,
+          "manual_dequant_lane0_is_posinf": false,
+          "manual_dequant_neighbors_finite": 127,
+          "manual_dequant_neighbors_nan": 0,
+          "q_neighbors_nan": 0
+        },
+        "rmsnorm_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 7332864,
+          "max_abs_finite": 5.34375,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7332864,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            7168
+          ]
+        },
+        "rmsnorm_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 7168,
+          "max_abs_finite": 4.28125,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7168,
+          "pos_inf": 0,
+          "shape": [
+            7168
+          ]
+        },
+        "scenario": "normal_realistic",
+        "silu_sorted_called": true,
+        "swap_ab_used": false,
+        "target_sorted_row": 19,
+        "variant": "pr76940"
+      },
+      "v0.35.0": {
+        "cache1_target_gate0": -0.283203125,
+        "cache1_target_up0": -0.00164794921875,
+        "down_config": {
+          "BLOCK_SIZE_K": 128,
+          "BLOCK_SIZE_M": 64,
+          "BLOCK_SIZE_N": 128,
+          "GROUP_SIZE_M": 64,
+          "num_stages": 3,
+          "num_warps": 4
+        },
+        "gemm1_c_is_sorted": true,
+        "gemm2_a_is_sorted": true,
+        "gemm2_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 58662912,
+          "max_abs_finite": 0.017578125,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 58662912,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            8,
+            7168
+          ]
+        },
+        "gemm2_tok0_all_slots": {
+          "dtype": "torch.bfloat16",
+          "finite": 57344,
+          "max_abs_finite": 0.0029754638671875,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 57344,
+          "pos_inf": 0,
+          "shape": [
+            8,
+            7168
+          ]
+        },
+        "gemm2_tok0_slot0": {
+          "dtype": "torch.bfloat16",
+          "finite": 7168,
+          "max_abs_finite": 0.00180816650390625,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7168,
+          "pos_inf": 0,
+          "shape": [
+            7168
+          ]
+        },
+        "hashes": {
+          "logits_sha256": "6b7f50487afd7d00835a9fee6955b9247d2a9be782aedebb02e7c825e3c677d9",
+          "moe_out_sha256": "e3482770c89ab2844491aeb6ea78745f9f1a6b52161d8a474ce92a6a5f6e289f",
+          "normed_sha256": "f3f685de14b70a8b4080de9ff9bb6cf438be6f48db4a574dbda68ea03e53336f"
+        },
+        "logits_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 4190208,
+          "max_abs_finite": 8.625,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 4190208,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            4096
+          ]
+        },
+        "logits_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 4096,
+          "max_abs_finite": 6.375,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 4096,
+          "pos_inf": 0,
+          "shape": [
+            4096
+          ]
+        },
+        "logits_tok0_argmax": 1555,
+        "moe_sum_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 7332864,
+          "max_abs_finite": 0.01806640625,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7332864,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            7168
+          ]
+        },
+        "moe_sum_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 7168,
+          "max_abs_finite": 0.006561279296875,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7168,
+          "pos_inf": 0,
+          "shape": [
+            7168
+          ]
+        },
+        "quant_target_row": {
+          "group0_scale_f32": 0.000244140625,
+          "group0_scale_hex": "0x39800000",
+          "lane0_fp8_byte": "0x35",
+          "lane0_fp8_val": 0.8125,
+          "manual_dequant_lane0_is_nan": false,
+          "manual_dequant_lane0_is_posinf": false,
+          "manual_dequant_neighbors_finite": 127,
+          "manual_dequant_neighbors_nan": 0,
+          "q_neighbors_nan": 0
+        },
+        "rmsnorm_other_tokens": {
+          "dtype": "torch.bfloat16",
+          "finite": 7332864,
+          "max_abs_finite": 5.34375,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7332864,
+          "pos_inf": 0,
+          "shape": [
+            1023,
+            7168
+          ]
+        },
+        "rmsnorm_tok0": {
+          "dtype": "torch.bfloat16",
+          "finite": 7168,
+          "max_abs_finite": 4.28125,
+          "nan": 0,
+          "neg_inf": 0,
+          "numel": 7168,
+          "pos_inf": 0,
+          "shape": [
+            7168
+          ]
+        },
+        "scenario": "normal_realistic",
+        "silu_sorted_called": true,
+        "swap_ab_used": false,
+        "target_sorted_row": 27,
+        "variant": "v0.35.0"
+      }
+    }
+  },
+  "swap_ab_control": {
+    "SWAP_AB=False": {
+      "gemm2_tok0_slot0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 0,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 7168,
+        "shape": [
+          7168
+        ]
+      },
+      "logits_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 4096,
+        "neg_inf": 0,
+        "numel": 4096,
+        "pos_inf": 0,
+        "shape": [
+          4096
+        ]
+      },
+      "moe_sum_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 0,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 7168,
+        "shape": [
+          7168
+        ]
+      },
+      "rmsnorm_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 0,
+        "max_abs_finite": null,
+        "nan": 7168,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 0,
+        "shape": [
+          7168
+        ]
+      },
+      "w2_scale": 1.52587890625e-05
+    },
+    "SWAP_AB=True": {
+      "gemm2_tok0_slot0": {
+        "dtype": "torch.bfloat16",
+        "finite": 7168,
+        "max_abs_finite": 5.298779508953999e+32,
+        "nan": 0,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 0,
+        "shape": [
+          7168
+        ]
+      },
+      "logits_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 4096,
+        "max_abs_finite": 0.0,
+        "nan": 0,
+        "neg_inf": 0,
+        "numel": 4096,
+        "pos_inf": 0,
+        "shape": [
+          4096
+        ]
+      },
+      "moe_sum_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 7168,
+        "max_abs_finite": 5.298779508953999e+32,
+        "nan": 0,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 0,
+        "shape": [
+          7168
+        ]
+      },
+      "rmsnorm_tok0": {
+        "dtype": "torch.bfloat16",
+        "finite": 7168,
+        "max_abs_finite": 0.0,
+        "nan": 0,
+        "neg_inf": 0,
+        "numel": 7168,
+        "pos_inf": 0,
+        "shape": [
+          7168
+        ]
+      },
+      "w2_scale": 1.52587890625e-05
+    }
+  }
+}

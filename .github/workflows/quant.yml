@@ -78,3 +78,5 @@ jobs:
           PATH="$RUNNER_TEMP/cuda/bin:$PATH" python verification/quant/kernels.py
       - name: Audit TensorRT-LLM dispatch, check all B200 outputs and compile fused SM100 kernels
         run: PATH="$RUNNER_TEMP/cuda/bin:$PATH" python verification/fused/audit.py --compile
+      - name: Verify vLLM BF16 H200 propagation capture and binary32 scale-order controls
+        run: python verification/vllm_bf16/check.py

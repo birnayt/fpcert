@@ -1,0 +1,17 @@
+{
+  "docker_image": "vllm/vllm-openai:v0.35.0",
+  "vllm_release": {
+    "tag": "v0.35.0",
+    "commit": "4cc0dd4cb95e7cbe783e2532778520cfda95b914",
+    "triton_moe_py_sha256": "c09901fdbf594bc6d4760c546e77b4c32f2226a48b31db2048a2cb15472bf69c",
+    "fused_moe_py_sha256": "42823bace6b83907529adbe6380ac332862e188a4281565f93b8e6057cdd6d5b"
+  },
+  "pr76940": {
+    "url": "https://github.com/vllm-project/vllm/pull/76940",
+    "commit": "237144100459ea95dc4d861af79f33fd7b352f2e"
+  },
+  "artifacts": {
+    "gpu.json": "bce6919d434fda134ed23b5622811597e82ae0ecf8de8938d7ca6e02e427b962",
+    "gpu.py": "b8f72c03bdacf7e0b346aa71a93c499bff81ae5d62c71226acd75d8248442dac"
+  }
+}
