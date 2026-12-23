@@ -1,0 +1,71 @@
+name: Soundness Audit and Differential Fuzzing
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 4 * * 0"
+  workflow_dispatch:
+    inputs:
+      fuzz_cases_per_backend:
+        description: "Number of differential fuzz cases per backend (llvm/ttir/ptx)"
+        required: false
+        default: "100"
+      seed:
+        description: "Deterministic base seed"
+        required: false
+        default: "20260401"
+
+jobs:
+  soundness-gate:
+    name: soundness-audit (deterministic + fuzzing)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install clang and GMP/MPFR/MPC
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang libgmp-dev libmpfr-dev libmpc-dev
+
+      - name: Install fpcert with [smt,dev] extras
+        run: |
+          python -m pip install --upgrade pip "setuptools>=77.0"
+          pip install -e ".[smt,dev]"
+
+      - name: Run Phase 1, 3, 4, 5 soundness audit tests
+        run: |
+          pytest -v tests/test_false_negative_hardening.py tests/test_soundness_audit.py
+
+      - name: Run permanent soundness benchmark and differential fuzzing gate
+        id: bench
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            CASES=150
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            CASES="${{ github.event.inputs.fuzz_cases_per_backend }}"
+          else
+            CASES=30
+          fi
+          SEED="${{ github.event.inputs.seed || '20260401' }}"
+          python scripts/soundness_benchmark.py \
+            --fuzz-cases-per-backend "$CASES" \
+            --seed "$SEED" \
+            --output-json /tmp/soundness_benchmark.json \
+            --artifact-dir /tmp/soundness_divergences
+
+      - name: Upload soundness benchmark report and any divergence artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: soundness-audit-artifacts
+          path: |
+            /tmp/soundness_benchmark.json
+            /tmp/soundness_divergences
+          if-no-files-found: ignore
