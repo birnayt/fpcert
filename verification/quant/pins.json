@@ -1,0 +1,26 @@
+{
+  "vllm_base.py": [
+    "https://raw.githubusercontent.com/vllm-project/vllm/1962218ab44de15dace87130f2fe6274eec0ed51/vllm/model_executor/layers/fused_moe/experts/triton_moe.py",
+    "5b6929f8711c96adca7e22fdedc0d924e0ad842c6f91601f9298b35a3509e097"
+  ],
+  "vllm_head.py": [
+    "https://raw.githubusercontent.com/vllm-project/vllm/237144100459ea95dc4d861af79f33fd7b352f2e/vllm/model_executor/layers/fused_moe/experts/triton_moe.py",
+    "744dfb47f61ed9d09ec84566b383043551e3acff460fe38062cb6736aa36b83a"
+  ],
+  "trt_base.cuh": [
+    "https://raw.githubusercontent.com/NVIDIA/TensorRT-LLM/6708dbd2c850b5b1db62ec358a3616a249918f81/cpp/tensorrt_llm/kernels/fusedLayernormKernels/fp4_converter.cuh",
+    "7d55ac5f70bb5fe69081feedd324a755991a32a233e8d9dddaecd1f69e9a598b"
+  ],
+  "trt_head.cuh": [
+    "https://raw.githubusercontent.com/NVIDIA/TensorRT-LLM/6aa770a98ef5c38793df7157b0442ef70f81fd15/cpp/tensorrt_llm/kernels/fusedLayernormKernels/fp4_converter.cuh",
+    "9582451051cbe39246f10fdc52059c4bb97537c49fb3ec1928ac1679c297ef1e"
+  ],
+  "helpers_base.cuh": [
+    "https://raw.githubusercontent.com/NVIDIA/TensorRT-LLM/6708dbd2c850b5b1db62ec358a3616a249918f81/cpp/tensorrt_llm/kernels/quantization.cuh",
+    "99c8859a215917feb40faf79def0e2b7f078352a596e63c5ec0c2e9f801fbff5"
+  ],
+  "helpers_head.cuh": [
+    "https://raw.githubusercontent.com/NVIDIA/TensorRT-LLM/6aa770a98ef5c38793df7157b0442ef70f81fd15/cpp/tensorrt_llm/kernels/quantization.cuh",
+    "99c8859a215917feb40faf79def0e2b7f078352a596e63c5ec0c2e9f801fbff5"
+  ]
+}
