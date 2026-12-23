@@ -110,6 +110,8 @@ jobs:
           echo "$out_whl" | grep -qE "p0_findings=2$"
           echo "$out_whl" | grep -q "\[SAT\]"
 
+          python verification/infer_climb/check.py
+
   lean:
     runs-on: ubuntu-latest
     steps:

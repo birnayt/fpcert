@@ -25,8 +25,12 @@ from .numir import (
 
 _RE_TT_FUNC = re.compile(r"tt\.func\s+(?:public\s+|private\s+)?@([A-Za-z0-9_$.]+)\s*\(")
 _RE_TARGET_ATTR = re.compile(r'ttg\.target\s*=\s*"([^"]+)"')
-_RE_SSA_DEF = re.compile(r"^\s*(%[A-Za-z0-9_$.]+(?:\s*,\s*%[A-Za-z0-9_$.]+)*)\s*=\s*(.+)$")
-_RE_SSA_REF = re.compile(r"%[A-Za-z0-9_$.]+")
+_RE_SSA_DEF = re.compile(
+    r"^\s*(%[A-Za-z0-9_$.]+(?::\d+)?(?:\s*,\s*%[A-Za-z0-9_$.]+(?::\d+)?)*)\s*=\s*(.+)$"
+)
+_RE_SSA_REF = re.compile(r"%[A-Za-z0-9_$.]+(?:#\d+)?")
+_RE_SCF_ITER_ARGS = re.compile(r"\biter_args\s*\(([^)]*)\)")
+_RE_SCF_RESULT_TYPES = re.compile(r"->\s*\(([^)]*)\)|->\s*([^{\s:]+)")
 _RE_FLOAT_CONST = re.compile(
     r"dense<\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|0[xX][0-9a-fA-F]+)\s*>"
     r"|(?<![A-Za-z0-9_.])([+-]?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?|0[xX][0-9a-fA-F]+)(?![A-Za-z0-9_.])"
@@ -69,6 +73,43 @@ def _mlir_type_to_numtype(type_str: str) -> NumType:
     if "!tt.ptr" in low:
         return NumType.PTR
     return NumType.F32
+
+
+def _expand_ssa_defs(lhs: str) -> List[str]:
+    """Expand MLIR multi-result definitions like `%s_4:2` into `['%s_4#0', '%s_4#1']`."""
+    expanded: List[str] = []
+    for raw_tok in lhs.split(","):
+        tok = raw_tok.strip()
+        if not tok:
+            continue
+        if ":" in tok:
+            base, count_str = tok.rsplit(":", 1)
+            if count_str.isdigit():
+                n = int(count_str)
+                if n == 1:
+                    expanded.append(base)
+                else:
+                    for idx in range(n):
+                        expanded.append(f"{base}#{idx}")
+                continue
+        expanded.append(tok)
+    return expanded
+
+
+def _extract_result_types(rhs: str, count: int) -> List[NumType]:
+    """Extract a tuple of MLIR result types `-> (t0, t1)` or single type for multi-result ops."""
+    clean = re.sub(r"\bloc\([^)]*\)\s*$", "", rhs).strip()
+    m = _RE_SCF_RESULT_TYPES.search(clean)
+    if m:
+        if m.group(1) is not None:
+            parts = [p.strip() for p in m.group(1).split(",") if p.strip()]
+            types = [_mlir_type_to_numtype(p) for p in parts]
+            while len(types) < count:
+                types.append(types[-1] if types else NumType.F32)
+            return types[:count]
+        if m.group(2) is not None:
+            return [_mlir_type_to_numtype(m.group(2))] * count
+    return [_extract_result_type(rhs)] * count
 
 
 def _extract_result_type(rhs: str) -> NumType:
@@ -215,8 +256,10 @@ def _parse_single_ttir_function(
         inputs.append(nid)
         return nid
 
-    # Track `scf.if` guard stack: list of (brace_depth_at_if, PathGuard, is_else, dst_ssa, then_yield, else_yield)
+    # Track `scf.if` guard stack: list of (brace_depth_at_if, PathGuard)
     guard_stack: List[Tuple[int, PathGuard]] = []
+    # Track `scf.for` loop scopes: list of (brace_depth_at_for, dst_names, res_types, init_ids)
+    loop_stack: List[Tuple[int, List[str], List[NumType], List[str]]] = []
     brace_depth = 0
 
     i = 0
@@ -225,6 +268,59 @@ def _parse_single_ttir_function(
         lineno, raw = body_lines[i]
         stripped = raw.strip()
         if not stripped or stripped.startswith("//") or stripped.startswith("#"):
+            i += 1
+            continue
+
+        # Handle `scf.yield %v0, %v1 : t0, t1` directly belonging to an `scf.for`
+        if stripped.startswith("scf.yield"):
+            if loop_stack and (not guard_stack or loop_stack[-1][0] > guard_stack[-1][0]):
+                _, loop_dsts, loop_types, _ = loop_stack[-1]
+                if loop_dsts:
+                    yield_body = stripped.split(":", 1)[0]
+                    y_refs = _RE_SSA_REF.findall(yield_body)
+                    for idx, dst_ssa in enumerate(loop_dsts):
+                        if idx < len(y_refs):
+                            dt_k = loop_types[idx] if idx < len(loop_types) else NumType.F32
+                            ssa_map[dst_ssa] = resolve(y_refs[idx], dt_k, lineno)
+            brace_depth += stripped.count("{") - stripped.count("}")
+            i += 1
+            continue
+
+        # Handle `scf.for` (bare or multi-result `%s_4:2 = scf.for ... iter_args(...) -> (...)`)
+        if stripped.startswith("scf.for ") or "= scf.for " in stripped:
+            loop_dsts: List[str] = []
+            rhs_for = stripped
+            mfor = _RE_SSA_DEF.match(stripped)
+            if mfor:
+                loop_dsts = _expand_ssa_defs(mfor.group(1))
+                rhs_for = mfor.group(2).strip()
+            res_types = _extract_result_types(rhs_for, max(len(loop_dsts), 1))
+            init_ids: List[str] = []
+            m_iter = _RE_SCF_ITER_ARGS.search(rhs_for)
+            if m_iter:
+                for idx, pair in enumerate(m_iter.group(1).split(",")):
+                    pm = re.match(r"\s*(%[A-Za-z0-9_$.]+)\s*=\s*(%[A-Za-z0-9_$.]+(?:#\d+)?)\s*$", pair)
+                    if pm:
+                        arg_ssa, init_ssa = pm.group(1), pm.group(2)
+                        dt_k = res_types[idx] if idx < len(res_types) else NumType.F32
+                        init_id = resolve(init_ssa, dt_k, lineno)
+                        init_ids.append(init_id)
+                        # Sound loop-carried PHI: iteration 0 uses init_id, iteration >= 1 uses carry INPUT
+                        carry_id = fresh_id("loop_carry")
+                        add_node(NumNode(
+                            id=carry_id, op=NumOp.INPUT, dtype=dt_k,
+                            block="loop", source_line=lineno, raw_inst=f"loop_carry({arg_ssa})",
+                        ))
+                        inputs.append(carry_id)
+                        phi_id = fresh_id("phi")
+                        add_node(NumNode(
+                            id=phi_id, op=NumOp.PHI, dtype=dt_k, args=(init_id, carry_id),
+                            path_preds=tuple(g for _, g in guard_stack),
+                            source_line=lineno, raw_inst=f"iter_arg({arg_ssa} = {init_ssa})",
+                        ))
+                        ssa_map[arg_ssa] = phi_id
+            loop_stack.append((brace_depth, loop_dsts, res_types, init_ids))
+            brace_depth += stripped.count("{") - stripped.count("}")
             i += 1
             continue
 
@@ -246,11 +342,24 @@ def _parse_single_ttir_function(
             i += 1
             continue
 
-        # Pop expired scf.if guards on closing brace
+        # Pop expired scf.if guards and scf.for scopes on closing brace
         if stripped.startswith("}"):
             brace_depth += stripped.count("{") - stripped.count("}")
             while guard_stack and brace_depth <= guard_stack[-1][0]:
                 guard_stack.pop()
+            while loop_stack and brace_depth <= loop_stack[-1][0]:
+                _, loop_dsts, res_types, _ = loop_stack.pop()
+                # Fallback distinct INPUTs only if scf.yield did not bind the loop results
+                for idx, dst_ssa in enumerate(loop_dsts):
+                    if dst_ssa not in ssa_map:
+                        dt_k = res_types[idx] if idx < len(res_types) else NumType.F32
+                        fid = fresh_id("for_res")
+                        add_node(NumNode(
+                            id=fid, op=NumOp.INPUT, dtype=dt_k,
+                            block="loop_exit", source_line=lineno, raw_inst=f"scf_for_result({dst_ssa})",
+                        ))
+                        ssa_map[dst_ssa] = fid
+                        inputs.append(fid)
             i += 1
             continue
 
@@ -278,7 +387,7 @@ def _parse_single_ttir_function(
             i += 1
             continue
 
-        dst_names = [x.strip() for x in mdef.group(1).split(",")]
+        dst_names = _expand_ssa_defs(mdef.group(1))
         dst = dst_names[0]
         rhs = mdef.group(2).strip()
         dt = _extract_result_type(rhs)

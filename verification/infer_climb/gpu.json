@@ -1,0 +1,481 @@
+{
+  "gpu_info": {
+    "gpu": "NVIDIA GeForce RTX 4090",
+    "sm": [
+      8,
+      9
+    ],
+    "cuda": "12.4",
+    "torch": "2.5.1+cu124",
+    "triton": "3.1.0",
+    "driver": "595.112.07",
+    "source_sha256": {
+      "original": "3d8f6df7ecf616f63beb22bb5812b0676d607b8baf7629b1e392e236aebafadc",
+      "fixed": "8210fa2365fc7ca736b4159456364c3517c769fe18abcb7a80704bbe946cdefe"
+    },
+    "full": {
+      "shape": [
+        4096,
+        393216
+      ],
+      "mask_prefix": 8192,
+      "stats": {
+        "reference": {
+          "nan": 0,
+          "inf": 0,
+          "unequal_to_ref": 0,
+          "max_abs": 0.0
+        },
+        "original": {
+          "nan": 1610612736,
+          "inf": 0,
+          "unequal_to_ref": 1610612736,
+          "max_abs": null
+        },
+        "fixed": {
+          "nan": 0,
+          "inf": 0,
+          "unequal_to_ref": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    "repeats": [
+      [
+        393216,
+        0
+      ],
+      [
+        393216,
+        0
+      ],
+      [
+        393216,
+        0
+      ]
+    ],
+    "artifacts_sha256": {
+      "out/original.gpu.ttir": "fd906d1b192303f5ac812421884d9e64bd18e10289cd4e5e04e5baeb55ab67e7",
+      "out/original.gpu.ptx": "f2e2b2ee75efc73588c26f662ee53af9c044dadd40e1df90f5fcbfa383f25665",
+      "out/original.gpu.cubin": "d6b87bbc1f1d3b2fefc6004c6a9aee47e4187483cce30eb0322b90834ab45208",
+      "out/fixed.gpu.ttir": "246c2e715867b9712b79eece03c1c1fa128c08fd290a5c52344d7170d25549d2",
+      "out/fixed.gpu.ptx": "234d6b2d92c7328eee51d92eeae557dde51fdcf1aef8f4773b992d8aeeca7a00",
+      "out/fixed.gpu.cubin": "e379d6baf4aa8892a9e54c12bd6bd1f05bd1a6f41851a72b39ec87d75e4e43f4"
+    }
+  },
+  "replay_cuda": {
+    "device": "cuda",
+    "torch": "2.5.1+cu124",
+    "triton": "3.1.0",
+    "cases": {
+      "uniform_0": {
+        "shape": [
+          4,
+          393216
+        ],
+        "original": {
+          "nan": 0,
+          "ref_finite": 1572864,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 9.094947017729282e-13,
+          "v4_rel": 9.094912323259763e-13,
+          "rel_l2": 9.331857065646719e-08,
+          "scale_norm_max": 2.2598211261185833e-07
+        },
+        "fixed": {
+          "nan": 0,
+          "ref_finite": 1572864,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 9.094947017729282e-13,
+          "v4_rel": 9.094912323259763e-13,
+          "rel_l2": 9.331857065646719e-08,
+          "scale_norm_max": 2.2598211261185833e-07
+        }
+      },
+      "uniform_1": {
+        "shape": [
+          4,
+          393216
+        ],
+        "original": {
+          "nan": 0,
+          "ref_finite": 1572864,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 9.094947017729282e-13,
+          "v4_rel": 9.094920996877143e-13,
+          "rel_l2": 1.1401267552024061e-07,
+          "scale_norm_max": 2.2598949216658272e-07
+        },
+        "fixed": {
+          "nan": 0,
+          "ref_finite": 1572864,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 9.094947017729282e-13,
+          "v4_rel": 9.094920996877143e-13,
+          "rel_l2": 1.1401267552024061e-07,
+          "scale_norm_max": 2.2598949216658272e-07
+        }
+      },
+      "uniform_2": {
+        "shape": [
+          4,
+          393216
+        ],
+        "original": {
+          "nan": 0,
+          "ref_finite": 1572864,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 9.094947017729282e-13,
+          "v4_rel": 9.094920996877143e-13,
+          "rel_l2": 8.78512571846807e-08,
+          "scale_norm_max": 2.2597355905982797e-07
+        },
+        "fixed": {
+          "nan": 0,
+          "ref_finite": 1572864,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 9.094947017729282e-13,
+          "v4_rel": 9.094920996877143e-13,
+          "rel_l2": 8.78512571846807e-08,
+          "scale_norm_max": 2.2597355905982797e-07
+        }
+      },
+      "apply_signed_wide_": {
+        "shape": [
+          4,
+          393216
+        ],
+        "original": {
+          "nan": 0,
+          "ref_finite": 1572864,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 8.344650268554688e-07,
+          "v4_rel": 4.2043831172122736e-07,
+          "rel_l2": 7.920194538164443e-07,
+          "scale_norm_max": 8.473875586316531e-07
+        },
+        "fixed": {
+          "nan": 0,
+          "ref_finite": 1572864,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 8.344650268554688e-07,
+          "v4_rel": 4.2043831172122736e-07,
+          "rel_l2": 7.920194538164443e-07,
+          "scale_norm_max": 8.473875586316531e-07
+        }
+      },
+      "apply_axis_asym_": {
+        "shape": [
+          4,
+          393216
+        ],
+        "original": {
+          "nan": 0,
+          "ref_finite": 1572864,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 3.637978807091713e-12,
+          "v4_rel": 3.6379449799839314e-12,
+          "rel_l2": 1.5232824154957704e-07,
+          "scale_norm_max": 3.5066436432133867e-07
+        },
+        "fixed": {
+          "nan": 0,
+          "ref_finite": 1572864,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 3.637978807091713e-12,
+          "v4_rel": 3.6379449799839314e-12,
+          "rel_l2": 1.5232824154957704e-07,
+          "scale_norm_max": 3.5066436432133867e-07
+        }
+      },
+      "zeros": {
+        "shape": [
+          1,
+          393216
+        ],
+        "original": {
+          "nan": 0,
+          "ref_finite": 393216,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 0.0,
+          "v4_rel": 0.0,
+          "rel_l2": 0.0,
+          "scale_norm_max": 0.0
+        },
+        "fixed": {
+          "nan": 0,
+          "ref_finite": 393216,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 0.0,
+          "v4_rel": 0.0,
+          "rel_l2": 0.0,
+          "scale_norm_max": 0.0
+        }
+      },
+      "ttir_alert_minus250": {
+        "shape": [
+          1,
+          393216
+        ],
+        "original": {
+          "nan": 0,
+          "ref_finite": 393216,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 0.0,
+          "v4_rel": 0.0,
+          "rel_l2": 0.0,
+          "scale_norm_max": 0.0
+        },
+        "fixed": {
+          "nan": 0,
+          "ref_finite": 393216,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 0.0,
+          "v4_rel": 0.0,
+          "rel_l2": 0.0,
+          "scale_norm_max": 0.0
+        }
+      },
+      "grouped": {
+        "shape": [
+          1,
+          393216
+        ],
+        "original": {
+          "nan": 0,
+          "ref_finite": 393216,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 0.0,
+          "v4_rel": 0.0,
+          "rel_l2": 0.0,
+          "scale_norm_max": 0.0
+        },
+        "fixed": {
+          "nan": 0,
+          "ref_finite": 393216,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 0.0,
+          "v4_rel": 0.0,
+          "rel_l2": 0.0,
+          "scale_norm_max": 0.0
+        }
+      },
+      "prefix_8191": {
+        "shape": [
+          1,
+          393216
+        ],
+        "original": {
+          "nan": 0,
+          "ref_finite": 393216,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 0.0,
+          "v4_rel": 0.0,
+          "rel_l2": 0.0,
+          "scale_norm_max": 0.0
+        },
+        "fixed": {
+          "nan": 0,
+          "ref_finite": 393216,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 0.0,
+          "v4_rel": 0.0,
+          "rel_l2": 0.0,
+          "scale_norm_max": 0.0
+        }
+      },
+      "prefix_8192": {
+        "shape": [
+          1,
+          393216
+        ],
+        "original": {
+          "nan": 393216,
+          "ref_finite": 393216,
+          "v5_comparator": false,
+          "reason": "rel_err is non-finite (inf); rel_l2 is non-finite (inf); scale_norm_max is non-finite (inf)",
+          "abs_max": "inf",
+          "v4_rel": "inf",
+          "rel_l2": "inf",
+          "scale_norm_max": "inf"
+        },
+        "fixed": {
+          "nan": 0,
+          "ref_finite": 393216,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 0.0,
+          "v4_rel": 0.0,
+          "rel_l2": 0.0,
+          "scale_norm_max": 0.0
+        }
+      },
+      "suffix_8192": {
+        "shape": [
+          1,
+          393216
+        ],
+        "original": {
+          "nan": 0,
+          "ref_finite": 393216,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 0.0,
+          "v4_rel": 0.0,
+          "rel_l2": 0.0,
+          "scale_norm_max": 0.0
+        },
+        "fixed": {
+          "nan": 0,
+          "ref_finite": 393216,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 0.0,
+          "v4_rel": 0.0,
+          "rel_l2": 0.0,
+          "scale_norm_max": 0.0
+        }
+      },
+      "finite_neg1e9": {
+        "shape": [
+          1,
+          393216
+        ],
+        "original": {
+          "nan": 0,
+          "ref_finite": 393216,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 0.0,
+          "v4_rel": 0.0,
+          "rel_l2": 0.0,
+          "scale_norm_max": 0.0
+        },
+        "fixed": {
+          "nan": 0,
+          "ref_finite": 393216,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 0.0,
+          "v4_rel": 0.0,
+          "rel_l2": 0.0,
+          "scale_norm_max": 0.0
+        }
+      },
+      "finite_min": {
+        "shape": [
+          1,
+          393216
+        ],
+        "original": {
+          "nan": 0,
+          "ref_finite": 393216,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 0.0,
+          "v4_rel": 0.0,
+          "rel_l2": 0.0,
+          "scale_norm_max": 0.0
+        },
+        "fixed": {
+          "nan": 0,
+          "ref_finite": 393216,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 0.0,
+          "v4_rel": 0.0,
+          "rel_l2": 0.0,
+          "scale_norm_max": 0.0
+        }
+      },
+      "prefix_8193": {
+        "shape": [
+          1,
+          393216
+        ],
+        "original": {
+          "nan": 393216,
+          "ref_finite": 393216,
+          "v5_comparator": false,
+          "reason": "rel_err is non-finite (inf); rel_l2 is non-finite (inf); scale_norm_max is non-finite (inf)",
+          "abs_max": "inf",
+          "v4_rel": "inf",
+          "rel_l2": "inf",
+          "scale_norm_max": "inf"
+        },
+        "fixed": {
+          "nan": 0,
+          "ref_finite": 393216,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 0.0,
+          "v4_rel": 0.0,
+          "rel_l2": 0.0,
+          "scale_norm_max": 0.0
+        }
+      },
+      "prefix_393215": {
+        "shape": [
+          1,
+          393216
+        ],
+        "original": {
+          "nan": 393216,
+          "ref_finite": 393216,
+          "v5_comparator": false,
+          "reason": "rel_err is non-finite (inf); rel_l2 is non-finite (inf); scale_norm_max is non-finite (inf)",
+          "abs_max": "inf",
+          "v4_rel": "inf",
+          "rel_l2": "inf",
+          "scale_norm_max": "inf"
+        },
+        "fixed": {
+          "nan": 0,
+          "ref_finite": 393216,
+          "v5_comparator": true,
+          "reason": "All provided exactness checks passed.",
+          "abs_max": 0.0,
+          "v4_rel": 0.0,
+          "rel_l2": 0.0,
+          "scale_norm_max": 0.0
+        }
+      }
+    }
+  },
+  "finite_4096x393216_parity": {
+    "bitwise_equal": true,
+    "max_abs_diff": 0.0
+  },
+  "paired_latency_4096x393216": {
+    "rounds": 30,
+    "orig_median_ms": 21.2004,
+    "fixed_median_ms": 21.2055,
+    "median_paired_delta_pct": 0.041,
+    "iqr_delta_pct": [
+      -0.3029,
+      0.3779
+    ]
+  },
+  "ptxas_v": {
+    "original": "ptxas info    : 0 bytes gmem\nptxas info    : Compiling entry function '_softmax_kernel' for 'sm_89'\nptxas info    : Function properties for _softmax_kernel\n    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 48 registers, 372 bytes cmem[0]",
+    "fixed": "ptxas info    : 0 bytes gmem\nptxas info    : Compiling entry function '_softmax_kernel' for 'sm_89'\nptxas info    : Function properties for _softmax_kernel\n    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 48 registers, 372 bytes cmem[0]"
+  }
+}

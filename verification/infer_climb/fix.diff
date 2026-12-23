@@ -1,0 +1,12 @@
+--- original.py
++++ fixed.py
+@@ -18,7 +18,8 @@
+         mask = idx < n_cols
+         x = tl.load(x_row + idx, mask=mask, other=-float('inf'))
+         m_new = tl.maximum(m, tl.max(x, axis=0))
+-        s = s * tl.exp(m - m_new) + tl.sum(tl.exp(x - m_new), axis=0)
++        shift = tl.where(m_new == -float('inf'), 0.0, m_new)
++        s = s * tl.exp(m - shift) + tl.sum(tl.exp(x - shift), axis=0)
+         m = m_new
+ 
+     # Pass 2: normalize and write

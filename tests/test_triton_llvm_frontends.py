@@ -300,6 +300,156 @@ class TestV300Phase2TritonAndLLVMFrontends(unittest.TestCase):
         res_amd = run_stage_a(mod_amd.functions[0])
         self.assertIn("ZERO_DIV_OR_RCP_INF", {h.hazard_kind for h in res_amd.hazards})
 
+    def test_gate5_ttir_scf_for_multi_result_projections_and_masked_softmax(self):
+        from fpcert.smt_encoder import verify_property_smt
+
+        orig_ttir = """
+        module {
+          tt.func public @_online_softmax_orig(%x_ptr: !tt.ptr<f32>, %y_ptr: !tt.ptr<f32>, %n_cols: i32) {
+            %c0 = arith.constant 0 : i32
+            %c8192 = arith.constant 8192 : i32
+            %zero = arith.constant 0.000000e+00 : f32
+            %neginf = arith.constant 0xFF800000 : f32
+            %s_4:2 = scf.for %off = %c0 to %n_cols step %c8192 iter_args(%m = %neginf, %s_5 = %zero) -> (f32, f32) : i32 {
+              %x_10 = tt.load %x_ptr : tensor<8192x!tt.ptr<f32>>
+              %m_tile = "tt.reduce"(%x_10) <{axis = 0 : i32}> ({
+              ^bb0(%a: f32, %b: f32):
+                %r = arith.maxnumf %a, %b : f32
+                tt.reduce.return %r : f32
+              }) : (tensor<8192xf32>) -> f32
+              %m_new = arith.maxnumf %m, %m_tile : f32
+              %diff = arith.subf %m, %m_new : f32
+              %scale = math.exp %diff : f32
+              %s_scaled = arith.mulf %s_5, %scale : f32
+              %m_splat = tt.splat %m_new : f32 -> tensor<8192xf32>
+              %x_shift = arith.subf %x_10, %m_splat : tensor<8192xf32>
+              %ex = math.exp %x_shift : tensor<8192xf32>
+              %s_tile = "tt.reduce"(%ex) <{axis = 0 : i32}> ({
+              ^bb0(%a: f32, %b: f32):
+                %r = arith.addf %a, %b : f32
+                tt.reduce.return %r : f32
+              }) : (tensor<8192xf32>) -> f32
+              %s_new = arith.addf %s_scaled, %s_tile : f32
+              scf.yield %m_new, %s_new : f32, f32
+            }
+            %x_p2 = tt.load %x_ptr : tensor<8192x!tt.ptr<f32>>
+            %m_out = tt.splat %s_4#0 : f32 -> tensor<8192xf32>
+            %num_arg = arith.subf %x_p2, %m_out : tensor<8192xf32>
+            %num = math.exp %num_arg : tensor<8192xf32>
+            %s_out = tt.splat %s_4#1 : f32 -> tensor<8192xf32>
+            %y = arith.divf %num, %s_out : tensor<8192xf32>
+            tt.store %y_ptr, %y : tensor<8192x!tt.ptr<f32>>
+            tt.return
+          }
+        }
+        """
+        fixed_ttir = """
+        module {
+          tt.func public @_online_softmax_fixed(%x_ptr: !tt.ptr<f32>, %y_ptr: !tt.ptr<f32>, %n_cols: i32) {
+            %c0 = arith.constant 0 : i32
+            %c8192 = arith.constant 8192 : i32
+            %zero = arith.constant 0.000000e+00 : f32
+            %neginf = arith.constant 0xFF800000 : f32
+            %s:2 = scf.for %off = %c0 to %n_cols step %c8192 iter_args(%m = %neginf, %s_5 = %zero) -> (f32, f32) : i32 {
+              %x_10 = tt.load %x_ptr : tensor<8192x!tt.ptr<f32>>
+              %m_tile = "tt.reduce"(%x_10) <{axis = 0 : i32}> ({
+              ^bb0(%a: f32, %b: f32):
+                %r = arith.maxnumf %a, %b : f32
+                tt.reduce.return %r : f32
+              }) : (tensor<8192xf32>) -> f32
+              %m_new = arith.maxnumf %m, %m_tile : f32
+              %is_ni = arith.cmpf oeq, %m_new, %neginf : f32
+              %shift = arith.select %is_ni, %zero, %m_new : f32
+              %diff = arith.subf %m, %shift : f32
+              %scale = math.exp %diff : f32
+              %s_scaled = arith.mulf %s_5, %scale : f32
+              %m_splat = tt.splat %shift : f32 -> tensor<8192xf32>
+              %x_shift = arith.subf %x_10, %m_splat : tensor<8192xf32>
+              %ex = math.exp %x_shift : tensor<8192xf32>
+              %s_tile = "tt.reduce"(%ex) <{axis = 0 : i32}> ({
+              ^bb0(%a: f32, %b: f32):
+                %r = arith.addf %a, %b : f32
+                tt.reduce.return %r : f32
+              }) : (tensor<8192xf32>) -> f32
+              %s_new = arith.addf %s_scaled, %s_tile : f32
+              scf.yield %m_new, %s_new : f32, f32
+            }
+            %x_p2 = tt.load %x_ptr : tensor<8192x!tt.ptr<f32>>
+            %m_out = tt.splat %s#0 : f32 -> tensor<8192xf32>
+            %num_arg = arith.subf %x_p2, %m_out : tensor<8192xf32>
+            %num = math.exp %num_arg : tensor<8192xf32>
+            %s_out = tt.splat %s#1 : f32 -> tensor<8192xf32>
+            %y = arith.divf %num, %s_out : tensor<8192xf32>
+            tt.store %y_ptr, %y : tensor<8192x!tt.ptr<f32>>
+            tt.return
+          }
+        }
+        """
+
+        fn_orig = parse_triton_mlir(orig_ttir).functions[0]
+        fn_fixed = parse_triton_mlir(fixed_ttir).functions[0]
+
+        # Projections %s_4#0 and %s_4#1 must remain distinct and bind to max vs add yield operands.
+        m_splat_o = next(n for n in fn_orig.nodes if "%s_4#0" in n.raw_inst)
+        s_splat_o = next(n for n in fn_orig.nodes if "%s_4#1" in n.raw_inst)
+        self.assertNotEqual(m_splat_o.args[0], s_splat_o.args[0])
+        nmap_o = fn_orig.node_map()
+        self.assertEqual(nmap_o[m_splat_o.args[0]].op.value, "max")
+        self.assertEqual(nmap_o[s_splat_o.args[0]].op.value, "add")
+
+        m_splat_f = next(n for n in fn_fixed.nodes if "%s#0" in n.raw_inst)
+        s_splat_f = next(n for n in fn_fixed.nodes if "%s#1" in n.raw_inst)
+        self.assertNotEqual(m_splat_f.args[0], s_splat_f.args[0])
+
+        # Stage A: original flags MASKED_REDUCTION_NAN on m - m_new; patched clears it on m - shift.
+        diff_o = next(n for n in fn_orig.nodes if "arith.subf %m, %m_new" in n.raw_inst)
+        diff_f = next(n for n in fn_fixed.nodes if "arith.subf %m, %shift" in n.raw_inst)
+        haz_o = {(h.hazard_kind, h.node_id) for h in run_stage_a(fn_orig).hazards}
+        haz_f = {(h.hazard_kind, h.node_id) for h in run_stage_a(fn_fixed).hazards}
+        self.assertIn(("MASKED_REDUCTION_NAN", diff_o.id), haz_o)
+        self.assertNotIn(("MASKED_REDUCTION_NAN", diff_f.id), haz_f)
+
+        # Stage B SMT on m - m_new vs m - shift: finite is UNSAT for both; allow_neginf is SAT -> UNSAT.
+        load_o = next(n for n in fn_orig.nodes if n.op.value == "load")
+        load_f = next(n for n in fn_fixed.nodes if n.op.value == "load")
+        self.assertEqual(verify_property_smt(fn_orig, "NO_UNEXPECTED_NAN", _explicit_out_ids=(diff_o.id,)).status, "UNSAT")
+        res_sat = verify_property_smt(
+            fn_orig, "NO_UNEXPECTED_NAN", allow_neginf_inputs=[load_o.id], _explicit_out_ids=(diff_o.id,)
+        )
+        self.assertEqual(res_sat.status, "SAT")
+        self.assertEqual(res_sat.witness_hex.get(load_o.id), "0xff800000")
+        res_unsat = verify_property_smt(
+            fn_fixed, "NO_UNEXPECTED_NAN", allow_neginf_inputs=[load_f.id], _explicit_out_ids=(diff_f.id,)
+        )
+        self.assertEqual(res_unsat.status, "UNSAT")
+
+        # Inner scf.if yield must not clobber enclosing scf.for multi-result bindings.
+        nested_ttir = """
+        module {
+          tt.func public @_nested_yield(%c: i1, %a: f32, %b: f32, %n: i32) {
+            %c0 = arith.constant 0 : i32
+            %c1 = arith.constant 1 : i32
+            %r:2 = scf.for %i = %c0 to %n step %c1 iter_args(%x = %a, %y = %b) -> (f32, f32) : i32 {
+              scf.if %c {
+                scf.yield
+              }
+              %x1 = arith.addf %x, %a : f32
+              %y1 = arith.mulf %y, %b : f32
+              scf.yield %x1, %y1 : f32, f32
+            }
+            %p0 = tt.splat %r#0 : f32 -> tensor<4xf32>
+            %p1 = tt.splat %r#1 : f32 -> tensor<4xf32>
+            tt.return
+          }
+        }
+        """
+        fn_nested = parse_triton_mlir(nested_ttir).functions[0]
+        p0 = next(n for n in fn_nested.nodes if "%r#0" in n.raw_inst)
+        p1 = next(n for n in fn_nested.nodes if "%r#1" in n.raw_inst)
+        nmap_n = fn_nested.node_map()
+        self.assertEqual(nmap_n[p0.args[0]].op.value, "add")
+        self.assertEqual(nmap_n[p1.args[0]].op.value, "mul")
+
 
 if __name__ == "__main__":
     unittest.main()
