@@ -842,20 +842,64 @@ def _parse_single_ttir_function(
                 ext_op = NumOp.COS
             elif re.search(r"(?:^|_)f?abs[fl]?$", sym):
                 ext_op = NumOp.ABS
+            ext_rnd: Optional[str] = None
+            if ext_op == NumOp.UNKNOWN:
+                if re.search(r"(?:^|_)floor[fl]?$", sym):
+                    ext_op, ext_rnd = NumOp.ROUND_INT, "rm"
+                elif re.search(r"(?:^|_)ceil[fl]?$", sym):
+                    ext_op, ext_rnd = NumOp.ROUND_INT, "rp"
+                elif re.search(r"(?:^|_)trunc[fl]?$", sym):
+                    ext_op, ext_rnd = NumOp.ROUND_INT, "rz"
+                elif re.search(r"(?:^|_)(?:rint|nearbyint)[fl]?$", sym):
+                    ext_op, ext_rnd = NumOp.ROUND_INT, "rn"
             if refs:
                 arg_ids = tuple(resolve(r, dt, lineno) for r in refs)
+                ext_flags = (
+                    NumFlags(
+                        ftz=flags.ftz, approx=flags.approx, satfinite=flags.satfinite,
+                        nnan=flags.nnan, ninf=flags.ninf, nsz=flags.nsz, arcp=flags.arcp,
+                        reassoc=flags.reassoc, fast=flags.fast, rounding=ext_rnd,
+                    )
+                    if ext_rnd is not None
+                    else flags
+                )
                 nid = fresh_id("ext")
                 add_node(NumNode(
                     id=nid, op=ext_op, dtype=dt, args=arg_ids,
-                    flags=flags, path_preds=cur_preds, source_line=lineno, raw_inst=stripped,
+                    flags=ext_flags, path_preds=cur_preds, source_line=lineno, raw_inst=stripped,
                     meta=(("symbol", sym),),
                 ))
                 ssa_map[dst] = nid
             i += 1
             continue
 
-        # Unary & binary `arith.*` / `math.*`
+        # Exact IEEE round-to-integral float ops (`math.floor`, `math.ceil`, `math.trunc`, `math.roundeven`)
         op_prefix = rhs.split(None, 1)[0].strip()
+        round_int_map = {
+            "math.floor": "rm",
+            "math.ceil": "rp",
+            "math.trunc": "rz",
+            "math.roundeven": "rn",
+        }
+        if op_prefix in round_int_map:
+            refs = _RE_SSA_REF.findall(rhs)
+            if refs:
+                src_id = resolve(refs[0], dt, lineno)
+                rnd_flags = NumFlags(
+                    ftz=flags.ftz, approx=flags.approx, satfinite=flags.satfinite,
+                    nnan=flags.nnan, ninf=flags.ninf, nsz=flags.nsz, arcp=flags.arcp,
+                    reassoc=flags.reassoc, fast=flags.fast, rounding=round_int_map[op_prefix],
+                )
+                nid = fresh_id("rint")
+                add_node(NumNode(
+                    id=nid, op=NumOp.ROUND_INT, dtype=dt, args=(src_id,),
+                    flags=rnd_flags, path_preds=cur_preds, source_line=lineno, raw_inst=stripped,
+                ))
+                ssa_map[dst] = nid
+            i += 1
+            continue
+
+        # Unary & binary `arith.*` / `math.*`
         op_table = {
             "arith.addf": NumOp.ADD,
             "arith.subf": NumOp.SUB,

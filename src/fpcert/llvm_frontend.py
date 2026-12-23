@@ -160,63 +160,71 @@ _RE_FTZ_ATTR = re.compile(
 )
 
 
-def _classify_llvm_callee(callee: str) -> Tuple[NumOp, bool, bool]:
+def _classify_llvm_callee(callee: str) -> Tuple[NumOp, bool, bool, Optional[str]]:
     """Boundary-aware LLVM/libm/AMDGCN/Metal AIR callee classifier.
 
-    Returns `(op, propagate_nan, unsigned)`. Unrecognized math functions (e.g. `expm1f`,
-    `exp10f`, `log10f`, `fmodf`, `powf`) strictly return `NumOp.UNKNOWN`.
+    Returns `(op, propagate_nan, unsigned, rounding_override)`. Unrecognized math functions
+    (e.g. `expm1f`, `exp10f`, `log10f`, `fmodf`, `powf`) strictly return `NumOp.UNKNOWN`.
     """
     c = callee.lower()
     if "simd_max" in c:
-        return (NumOp.REDUCE_MAX, False, False)
+        return (NumOp.REDUCE_MAX, False, False, None)
     if "simd_sum" in c:
-        return (NumOp.REDUCE_SUM, False, False)
+        return (NumOp.REDUCE_SUM, False, False, None)
     # Explicit denylist for functions whose names contain modeled substrings (expm1, exp10, log10, etc.)
     if re.search(r"(?:^|[._])(?:__nv_|fast_)?(?:expm1|exp10|frexp|ldexp|log10|logb|ilogb|atanh|asinh|acosh|sinh|cosh|asin|acos|atan2?|cbrt|hypot|pow|fmod|remainder|remquo)[fl]?(?:\.|$)", c):
-        return (NumOp.UNKNOWN, False, False)
+        return (NumOp.UNKNOWN, False, False, None)
+    if re.search(r"(?:^|[._])(?:__nv_|fast_)?floor[fl]?(?:\.|$)", c):
+        return (NumOp.ROUND_INT, False, False, "rm")
+    if re.search(r"(?:^|[._])(?:__nv_|fast_)?ceil[fl]?(?:\.|$)", c):
+        return (NumOp.ROUND_INT, False, False, "rp")
+    if re.search(r"(?:^|[._])(?:__nv_|fast_)?trunc[fl]?(?:\.|$)", c):
+        return (NumOp.ROUND_INT, False, False, "rz")
+    if re.search(r"(?:^|[._])(?:__nv_|fast_)?(?:rint|nearbyint|roundeven)[fl]?(?:\.|$)", c):
+        return (NumOp.ROUND_INT, False, False, "rn")
     if re.search(r"(?:^|[._])(?:__nv_|fast_)?erfc[fl]?(?:\.|$)", c):
-        return (NumOp.ERFC, False, False)
+        return (NumOp.ERFC, False, False, None)
     if re.search(r"(?:^|[._])(?:__nv_|fast_)?erf[fl]?(?:\.|$)", c):
-        return (NumOp.ERF, False, False)
+        return (NumOp.ERF, False, False, None)
     if re.search(r"(?:^|[._])(?:__nv_|fast_)?log1p[fl]?(?:\.|$)", c):
-        return (NumOp.LOG1P, False, False)
+        return (NumOp.LOG1P, False, False, None)
     if re.search(r"(?:^|[._])(?:__nv_|fast_)?exp2[fl]?(?:\.|$)", c):
-        return (NumOp.EXP2, False, False)
+        return (NumOp.EXP2, False, False, None)
     if re.search(r"(?:^|[._])(?:__nv_|fast_)?exp[fl]?(?:\.|$)", c):
-        return (NumOp.EXP, False, False)
+        return (NumOp.EXP, False, False, None)
     if re.search(r"(?:^|[._])(?:__nv_|fast_)?log2[fl]?(?:\.|$)", c):
-        return (NumOp.LOG2, False, False)
+        return (NumOp.LOG2, False, False, None)
     if re.search(r"(?:^|[._])(?:__nv_|fast_)?log[fl]?(?:\.|$)", c):
-        return (NumOp.LOG, False, False)
+        return (NumOp.LOG, False, False, None)
     if "amdgcn.rsq" in c or re.search(r"(?:^|[._])(?:__nv_|fast_)?rsqrt[fl]?(?:\.|$)", c):
-        return (NumOp.RSQRT, False, False)
+        return (NumOp.RSQRT, False, False, None)
     if re.search(r"(?:^|[._])(?:__nv_|fast_)?sqrt[fl]?(?:\.|$)", c):
-        return (NumOp.SQRT, False, False)
+        return (NumOp.SQRT, False, False, None)
     if "amdgcn.rcp" in c or "air.fast_rcp" in c or re.search(r"(?:^|[._])(?:__nv_|fast_)?rcp[fl]?(?:\.|$)", c):
-        return (NumOp.RCP, False, False)
+        return (NumOp.RCP, False, False, None)
     if re.search(r"(?:^|[._])(?:__nv_)?(?:fma|fmuladd)[fl]?(?:\.|$)", c):
-        return (NumOp.FMA, False, False)
+        return (NumOp.FMA, False, False, None)
     if re.search(r"(?:^|[._])(?:__nv_)?f?abs[fl]?(?:\.|$)", c):
-        return (NumOp.ABS, False, False)
+        return (NumOp.ABS, False, False, None)
     if re.search(r"(?:^|[._])(?:__nv_|fast_)?tanh[fl]?(?:\.|$)", c):
-        return (NumOp.TANH, False, False)
+        return (NumOp.TANH, False, False, None)
     if re.search(r"(?:^|[._])(?:__nv_|fast_)?sin[fl]?(?:\.|$)", c):
-        return (NumOp.SIN, False, False)
+        return (NumOp.SIN, False, False, None)
     if re.search(r"(?:^|[._])(?:__nv_|fast_)?cos[fl]?(?:\.|$)", c):
-        return (NumOp.COS, False, False)
+        return (NumOp.COS, False, False, None)
     if re.search(r"(?:^|[._])(?:__nv_)?(?:maxnum|fmax)(?:\.|$)", c) or "air.max" in c:
-        return (NumOp.MAX, False, False)
+        return (NumOp.MAX, False, False, None)
     if re.search(r"(?:^|[._])maximum(?:\.|$)", c):
-        return (NumOp.MAX, True, False)
+        return (NumOp.MAX, True, False, None)
     if re.search(r"(?:^|[._])umax(?:\.|$)", c):
-        return (NumOp.MAX, False, True)
+        return (NumOp.MAX, False, True, None)
     if re.search(r"(?:^|[._])(?:__nv_)?(?:minnum|fmin)(?:\.|$)", c) or "air.min" in c:
-        return (NumOp.MIN, False, False)
+        return (NumOp.MIN, False, False, None)
     if re.search(r"(?:^|[._])minimum(?:\.|$)", c):
-        return (NumOp.MIN, True, False)
+        return (NumOp.MIN, True, False, None)
     if re.search(r"(?:^|[._])umin(?:\.|$)", c):
-        return (NumOp.MIN, False, True)
-    return (NumOp.UNKNOWN, False, False)
+        return (NumOp.MIN, False, True, None)
+    return (NumOp.UNKNOWN, False, False, None)
 
 
 def _detect_backend(text: str, triple: str) -> Tuple[str, str]:
@@ -612,12 +620,12 @@ def _parse_single_llvm_function(
                 arg_ids = tuple(resolve(a, dt, lineno) for a in arg_list)
 
                 # Classify callee across LLVM, libm, AMDGCN, and Metal AIR using strict boundary matching.
-                cop, prop_nan, is_unsig = _classify_llvm_callee(callee)
+                cop, prop_nan, is_unsig, rnd_ovr = _classify_llvm_callee(callee)
 
                 call_flags = NumFlags(
                     ftz=flags.ftz, approx=flags.approx, satfinite=flags.satfinite,
                     nnan=flags.nnan, ninf=flags.ninf, nsz=flags.nsz, arcp=flags.arcp,
-                    reassoc=flags.reassoc, fast=flags.fast, rounding=flags.rounding,
+                    reassoc=flags.reassoc, fast=flags.fast, rounding=(rnd_ovr or flags.rounding),
                     denorms_disabled=flags.denorms_disabled,
                     propagate_nan=prop_nan, unsigned=is_unsig,
                 )

@@ -327,6 +327,10 @@ def _extract_functions_from_lines(
 def _reg_base_type(reg: str, reg_types: Dict[str, NumType]) -> NumType:
     if reg in reg_types:
         return reg_types[reg]
+    if _PTX_SPECIAL_REG_RE.match(reg):
+        if re.match(r"^%(?:clock64|globaltimer$|pm\d+_64)$", reg):
+            return NumType.I64
+        return NumType.I32
     # Standard PTX register prefix convention (%f=f32, %fd=f64, %r=i32, %rd=i64, %rs=i16, %p=i1)
     r = reg.lstrip("%")
     if r.startswith("fd"):
@@ -1090,6 +1094,27 @@ def _parse_single_ptx_function(
                 bind_reg(dst, nid)
             continue
 
+        # Float property predicate: `testp.{finite,infinite,number,notanumber,normal,subnormal}.{f32,f64} %p, %f`
+        if base_op == "testp":
+            if len(operands) >= 2:
+                dst, src_tok = operands[0], operands[1]
+                dt = _ptx_type_to_numtype(mods, NumType.F32)
+                kind = next(
+                    (m.lower() for m in mods if m.lower() in ("finite", "infinite", "number", "notanumber", "normal", "subnormal")),
+                    None,
+                )
+                if kind is not None:
+                    src_id = resolve_operand(src_tok, dt, lineno, coerce_bits=True)
+                    nid = fresh_id("testp")
+                    add_node(NumNode(
+                        id=nid, op=NumOp.TESTP, dtype=NumType.I1, args=(src_id,),
+                        flags=flags, path_preds=cur_preds, block=cur_block,
+                        source_line=lineno, raw_inst=raw_line,
+                        meta=(("testp_kind", kind),),
+                    ))
+                    bind_reg(dst, nid)
+                    continue
+
         # Select: `selp.<type> dst, a, b, pred` -> if pred then a else b
         if base_op == "selp":
             if len(operands) >= 4:
@@ -1379,6 +1404,33 @@ def _parse_single_ptx_function(
                         if nid_lo != nid_hi:
                             outputs.append(nid_lo)
                 else:
+                    is_int_round_fp = (
+                        not is_x2_dst
+                        and not is_x2_src
+                        and dst_dt.is_float
+                        and src_dt.is_float
+                        and dst_dt not in _narrow_dts
+                        and src_dt not in _narrow_dts
+                        and any(m.lower() in ("rni", "rzi", "rmi", "rpi") for m in mods)
+                    )
+                    if is_int_round_fp and len(arg_ids) == 1:
+                        src_for_rnd = arg_ids[0]
+                        if src_dt != dst_dt:
+                            cast_id = fresh_id("cvt")
+                            add_node(NumNode(
+                                id=cast_id, op=NumOp.CAST, dtype=dst_dt, args=(src_for_rnd,),
+                                flags=cvt_flags, path_preds=cur_preds, block=cur_block,
+                                source_line=lineno, raw_inst=raw_line, target_dtype=dst_dt,
+                            ))
+                            src_for_rnd = cast_id
+                        nid = fresh_id("rint")
+                        add_node(NumNode(
+                            id=nid, op=NumOp.ROUND_INT, dtype=dst_dt, args=(src_for_rnd,),
+                            flags=cvt_flags, path_preds=cur_preds, block=cur_block,
+                            source_line=lineno, raw_inst=raw_line,
+                        ))
+                        bind_reg(dst, nid)
+                        continue
                     nid = fresh_id("cvt")
                     add_node(NumNode(
                         id=nid, op=op_kind, dtype=dst_dt, args=arg_ids,

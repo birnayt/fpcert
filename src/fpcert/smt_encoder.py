@@ -126,6 +126,106 @@ def _ftz_val(x: float, dtype: NumType, ftz: bool) -> float:
     return x
 
 
+def _sat_unit_val(x: float, sat: bool) -> float:
+    """PTX `.sat` float clamp on add/sub/mul/fma/div/rcp/sqrt: clamps to [+0.0, +1.0], NaN -> +0.0."""
+    if not sat:
+        return x
+    if math.isnan(x) or x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+    return x
+
+
+def _gmpy2_rm(rounding: str) -> int:
+    r = (rounding or "rn").lower()[:2]
+    if r == "rp":
+        return gmpy2.RoundUp
+    if r == "rm":
+        return gmpy2.RoundDown
+    if r == "rz":
+        return gmpy2.RoundToZero
+    return gmpy2.RoundToNearest
+
+
+def _gmpy2_ieee_ctx(dt: NumType, rounding: str = "rn") -> Any:
+    """Return an exact IEEE-754 gmpy2 context for `dt` and rounding mode `rn`/`rp`/`rm`/`rz`."""
+    rm = _gmpy2_rm(rounding)
+    if dt == NumType.F16:
+        return gmpy2.context(precision=11, emin=-23, emax=16, subnormalize=True, round=rm)
+    if dt == NumType.BF16:
+        return gmpy2.context(precision=8, emin=-132, emax=128, subnormalize=True, round=rm)
+    if dt == NumType.F64:
+        return gmpy2.context(precision=53, emin=-1073, emax=1024, subnormalize=True, round=rm)
+    return gmpy2.context(precision=24, emin=-148, emax=128, subnormalize=True, round=rm)
+
+
+def _ieee_round_mpfr(val: Any, dt: NumType, rounding: str = "rn") -> float:
+    with _gmpy2_ieee_ctx(dt, rounding):
+        res = gmpy2.mpfr(val)
+    return float(res)
+
+
+def _ieee_arith_concrete(
+    op: NumOp,
+    args: Sequence[float],
+    dt: NumType,
+    rounding: str = "rn",
+    ftz: bool = False,
+    sat: bool = False,
+) -> float:
+    """Bit-exact IEEE-754 concrete evaluator supporting rn/rp/rm/rz, FTZ, and PTX float `.sat`."""
+    xs = [_ftz_val(float(v), dt, ftz) for v in args]
+    with _gmpy2_ieee_ctx(dt, rounding):
+        ms = [gmpy2.mpfr(v) for v in xs]
+        if op == NumOp.ADD:
+            res = ms[0] + ms[1]
+        elif op == NumOp.SUB:
+            res = ms[0] - ms[1]
+        elif op == NumOp.MUL:
+            res = ms[0] * ms[1]
+        elif op == NumOp.FMA:
+            res = gmpy2.fma(ms[0], ms[1], ms[2])
+        elif op == NumOp.DIV:
+            res = ms[0] / ms[1]
+        elif op == NumOp.RCP:
+            res = gmpy2.mpfr(1.0) / ms[0]
+        elif op == NumOp.SQRT:
+            res = gmpy2.sqrt(ms[0])
+        elif op == NumOp.ROUND_INT:
+            if math.isnan(xs[0]) or math.isinf(xs[0]):
+                return _sat_unit_val(xs[0], sat)
+            r = (rounding or "rn").lower()[:2]
+            if r == "rm":
+                res = gmpy2.rint_floor(ms[0])
+            elif r == "rp":
+                res = gmpy2.rint_ceil(ms[0])
+            elif r == "rz":
+                res = gmpy2.rint_trunc(ms[0])
+            else:
+                res = gmpy2.rint(ms[0])
+        else:
+            res = ms[0]
+    out = _ftz_val(float(res), dt, ftz)
+    return _sat_unit_val(out, sat)
+
+
+def _testp_concrete(x: float, dt: NumType, kind: str) -> bool:
+    if kind == "notanumber":
+        return math.isnan(x)
+    if kind == "number":
+        return not math.isnan(x)
+    if kind == "infinite":
+        return math.isinf(x)
+    if kind == "finite":
+        return math.isfinite(x)
+    if kind == "subnormal":
+        return math.isfinite(x) and x != 0.0 and abs(x) < format_min_normal(dt.value)
+    if kind == "normal":
+        return math.isfinite(x) and (x == 0.0 or abs(x) >= format_min_normal(dt.value))
+    return False
+
+
 def _encode_e2m1_blackwell(x: float) -> Tuple[int, float]:
     """Silicon-calibrated Blackwell `cvt.rn.satfinite.e2m1x2.f32`: NaN -> 0x7 (+6.0)."""
     if math.isnan(x):
@@ -512,54 +612,41 @@ def eval_concrete_ieee(
                 else:
                     env[node.id] = max(x, y)
             continue
-        if op == NumOp.ADD:
-            x, y = _ftz_val(float(a(0)), dt, ftz), _ftz_val(float(a(1)), dt, ftz)
-            if math.isinf(x) and math.isinf(y) and (x > 0) != (y > 0):
-                env[node.id] = math.nan
-            else:
-                env[node.id] = _ftz_val(_round_to_dtype(x + y, dt), dt, ftz)
-            continue
-        if op == NumOp.SUB:
-            x, y = _ftz_val(float(a(0)), dt, ftz), _ftz_val(float(a(1)), dt, ftz)
-            if math.isinf(x) and math.isinf(y) and (x > 0) == (y > 0):
-                env[node.id] = math.nan
-            else:
-                env[node.id] = _ftz_val(_round_to_dtype(x - y, dt), dt, ftz)
-            continue
-        if op == NumOp.MUL:
-            x, y = _ftz_val(float(a(0)), dt, ftz), _ftz_val(float(a(1)), dt, ftz)
-            if (x == 0.0 and math.isinf(y)) or (y == 0.0 and math.isinf(x)):
-                env[node.id] = math.nan
-            else:
-                env[node.id] = _ftz_val(_round_to_dtype(x * y, dt), dt, ftz)
+        if op in (NumOp.ADD, NumOp.SUB, NumOp.MUL):
+            env[node.id] = _ieee_arith_concrete(
+                op,
+                (float(a(0)), float(a(1))),
+                dt,
+                rounding=node.flags.rounding,
+                ftz=ftz,
+                sat=node.flags.satfinite,
+            )
             continue
         if op == NumOp.FMA:
-            x = _ftz_val(float(a(0)), dt, ftz)
-            y = _ftz_val(float(a(1)), dt, ftz)
-            z = _ftz_val(float(a(2)), dt, ftz)
-            if math.isnan(x) or math.isnan(y) or math.isnan(z) or (x == 0.0 and math.isinf(y)) or (y == 0.0 and math.isinf(x)):
-                env[node.id] = math.nan
-            else:
-                with gmpy2.context(precision=200):
-                    r = float(gmpy2.fma(gmpy2.mpfr(x), gmpy2.mpfr(y), gmpy2.mpfr(z)))
-                env[node.id] = _ftz_val(_round_to_dtype(r, dt), dt, ftz)
+            env[node.id] = _ieee_arith_concrete(
+                op,
+                (float(a(0)), float(a(1)), float(a(2))),
+                dt,
+                rounding=node.flags.rounding,
+                ftz=ftz,
+                sat=node.flags.satfinite,
+            )
             continue
         if op == NumOp.RCP:
             x = _ftz_val(float(a(0)), dt, ftz)
             if active and x == 0.0:
                 events.append({"kind": "ZERO_DIV_OR_RCP_INF", "node_id": node.id, "arg": x})
-            env[node.id] = math.copysign(math.inf, x) if x == 0.0 else _ftz_val(_round_to_dtype(1.0 / x, dt), dt, ftz)
+            env[node.id] = _ieee_arith_concrete(
+                NumOp.RCP, (x,), dt, rounding=node.flags.rounding, ftz=ftz, sat=node.flags.satfinite
+            )
             continue
         if op == NumOp.DIV:
             x, y = _ftz_val(float(a(0)), dt, ftz), _ftz_val(float(a(1)), dt, ftz)
             if active and y == 0.0:
                 events.append({"kind": "ZERO_DIV_OR_RCP_INF", "node_id": node.id, "num": x, "den": y})
-            if math.isnan(x) or math.isnan(y) or (x == 0.0 and y == 0.0) or (math.isinf(x) and math.isinf(y)):
-                env[node.id] = math.nan
-            elif y == 0.0:
-                env[node.id] = math.copysign(math.inf, x * math.copysign(1.0, y))
-            else:
-                env[node.id] = _ftz_val(_round_to_dtype(x / y, dt), dt, ftz)
+            env[node.id] = _ieee_arith_concrete(
+                NumOp.DIV, (x, y), dt, rounding=node.flags.rounding, ftz=ftz, sat=node.flags.satfinite
+            )
             continue
         if op == NumOp.EXP:
             x = _ftz_val(float(a(0)), dt, ftz)
@@ -613,7 +700,20 @@ def eval_concrete_ieee(
             continue
         if op == NumOp.SQRT:
             x = _ftz_val(float(a(0)), dt, ftz)
-            env[node.id] = math.nan if (math.isnan(x) or x < 0.0) else _ftz_val(_round_to_dtype(math.sqrt(x), dt), dt, ftz)
+            env[node.id] = _ieee_arith_concrete(
+                NumOp.SQRT, (x,), dt, rounding=node.flags.rounding, ftz=ftz, sat=node.flags.satfinite
+            )
+            continue
+        if op == NumOp.ROUND_INT:
+            env[node.id] = _ieee_arith_concrete(
+                NumOp.ROUND_INT, (float(a(0)),), dt, rounding=node.flags.rounding, ftz=ftz, sat=node.flags.satfinite
+            )
+            continue
+        if op == NumOp.TESTP:
+            src_n = nmap.get(node.args[0]) if node.args else None
+            src_dt = src_n.dtype if src_n is not None else NumType.F32
+            kind = node.meta_dict().get("testp_kind", "finite")
+            env[node.id] = _testp_concrete(float(a(0)), src_dt, kind)
             continue
         if op == NumOp.RSQRT:
             x = _ftz_val(float(a(0)), dt, ftz)
@@ -683,9 +783,19 @@ def eval_concrete_ieee(
                 src_n = nmap.get(node.args[0]) if node.args else None
                 if src_n is not None and src_n.dtype.is_int and node.flags.unsigned:
                     iv = _signed_to_unsigned(_safe_int(a(0), src_n.dtype.bitwidth), src_n.dtype.bitwidth)
-                    env[node.id] = _round_to_dtype(float(iv), tgt)
+                    out_f = _ieee_round_mpfr(gmpy2.mpfr(iv), tgt, node.flags.rounding)
+                elif node.flags.rounding != "rn":
+                    out_f = _ieee_round_mpfr(gmpy2.mpfr(x), tgt, node.flags.rounding)
                 else:
-                    env[node.id] = _round_to_dtype(x, tgt)
+                    out_f = _round_to_dtype(x, tgt)
+                out_f = _ftz_val(out_f, tgt, ftz)
+                is_ptx_unit_sat = (
+                    fn.backend == "ptx"
+                    and node.flags.satfinite
+                    and ".sat." in node.raw_inst.lower()
+                    and tgt in (NumType.F16, NumType.BF16, NumType.F32, NumType.F64)
+                )
+                env[node.id] = _sat_unit_val(out_f, is_ptx_unit_sat)
             continue
         if op in (NumOp.SHL, NumOp.LSHR, NumOp.ASHR):
             x, sh = _operand_bits_int(a(0), dt.bitwidth), _operand_bits_int(a(1), dt.bitwidth)
@@ -852,6 +962,23 @@ def eval_mpfr200(
             elif op == NumOp.SQRT:
                 x = a(0)
                 env[node.id] = gmpy2.mpfr("nan") if x < 0 else gmpy2.sqrt(x)
+            elif op == NumOp.ROUND_INT:
+                x = a(0)
+                if gmpy2.is_nan(x) or gmpy2.is_infinite(x):
+                    env[node.id] = x
+                else:
+                    r = (node.flags.rounding or "rn").lower()[:2]
+                    if r == "rm":
+                        env[node.id] = gmpy2.rint_floor(x)
+                    elif r == "rp":
+                        env[node.id] = gmpy2.rint_ceil(x)
+                    elif r == "rz":
+                        env[node.id] = gmpy2.rint_trunc(x)
+                    else:
+                        env[node.id] = gmpy2.rint(x)
+            elif op == NumOp.TESTP:
+                kind = node.meta_dict().get("testp_kind", "finite")
+                env[node.id] = _testp_concrete(float(a(0)), NumType.F64, kind)
             elif op == NumOp.RSQRT:
                 x = a(0)
                 env[node.id] = gmpy2.mpfr("nan") if x < 0 else (gmpy2.mpfr("inf") if x == 0 else gmpy2.mpfr(1) / gmpy2.sqrt(x))
@@ -1295,15 +1422,37 @@ def _encode_function_to_z3(
         cand_inferred_loads = {}
     inferred_finite_bit_loads_applied: Dict[str, str] = {}
 
-    def _to_fp(v: Any, target_sort: Any, unsigned: bool = False) -> Any:
+    def _z3_rm(rounding: str) -> Any:
+        r = (rounding or "rn").lower()[:2]
+        if r == "rp":
+            return z3.RTP()
+        if r == "rm":
+            return z3.RTN()
+        if r == "rz":
+            return z3.RTZ()
+        return rne
+
+    def _z3_sat_unit(expr: Any, target_sort: Any, sat: bool) -> Any:
+        if not sat:
+            return expr
+        z0 = z3.fpZero(target_sort, False)
+        one = z3.FPVal(1.0, target_sort)
+        return z3.If(
+            z3.fpIsNaN(expr),
+            z0,
+            z3.If(z3.fpLEQ(expr, z0), z0, z3.If(z3.fpGT(expr, one), one, expr)),
+        )
+
+    def _to_fp(v: Any, target_sort: Any, unsigned: bool = False, rm: Optional[Any] = None) -> Any:
+        rm_eff = rne if rm is None else rm
         if not z3.is_fp_sort(target_sort):
             target_sort = z3.Float32()
         if z3.is_fp(v):
             if v.sort() == target_sort:
                 return v
-            return z3.fpToFP(rne, v, target_sort)
+            return z3.fpToFP(rm_eff, v, target_sort)
         if z3.is_bv(v):
-            return z3.fpUnsignedToFP(rne, v, target_sort) if unsigned else z3.fpSignedToFP(rne, v, target_sort)
+            return z3.fpUnsignedToFP(rm_eff, v, target_sort) if unsigned else z3.fpSignedToFP(rm_eff, v, target_sort)
         if z3.is_bool(v):
             return z3.If(v, z3.FPVal(1.0, target_sort), z3.FPVal(0.0, target_sort))
         return z3.FPVal(0.0, target_sort)
@@ -2002,27 +2151,61 @@ def _encode_function_to_z3(
                     zenv[node.id] = z3.fpMax(x, y)
             continue
         if op == NumOp.ADD:
+            rm_n = _z3_rm(node.flags.rounding)
             x, y = _z3_fp_ftz(_to_fp(a(0), sort), dt, ftz), _z3_fp_ftz(_to_fp(a(1), sort), dt, ftz)
-            zenv[node.id] = _z3_fp_ftz(z3.fpAdd(rne, x, y), dt, ftz)
+            zenv[node.id] = _z3_sat_unit(_z3_fp_ftz(z3.fpAdd(rm_n, x, y), dt, ftz), sort, node.flags.satfinite)
             continue
         if op == NumOp.SUB:
+            rm_n = _z3_rm(node.flags.rounding)
             x, y = _z3_fp_ftz(_to_fp(a(0), sort), dt, ftz), _z3_fp_ftz(_to_fp(a(1), sort), dt, ftz)
-            zenv[node.id] = _z3_fp_ftz(z3.fpSub(rne, x, y), dt, ftz)
+            zenv[node.id] = _z3_sat_unit(_z3_fp_ftz(z3.fpSub(rm_n, x, y), dt, ftz), sort, node.flags.satfinite)
             continue
         if op == NumOp.MUL:
+            rm_n = _z3_rm(node.flags.rounding)
             x, y = _z3_fp_ftz(_to_fp(a(0), sort), dt, ftz), _z3_fp_ftz(_to_fp(a(1), sort), dt, ftz)
-            zenv[node.id] = _z3_fp_ftz(z3.fpMul(rne, x, y), dt, ftz)
+            zenv[node.id] = _z3_sat_unit(_z3_fp_ftz(z3.fpMul(rm_n, x, y), dt, ftz), sort, node.flags.satfinite)
             continue
         if op == NumOp.FMA:
+            rm_n = _z3_rm(node.flags.rounding)
             x = _z3_fp_ftz(_to_fp(a(0), sort), dt, ftz)
             y = _z3_fp_ftz(_to_fp(a(1), sort), dt, ftz)
             z = _z3_fp_ftz(_to_fp(a(2), sort), dt, ftz)
-            zenv[node.id] = _z3_fp_ftz(z3.fpFMA(rne, x, y, z), dt, ftz)
+            zenv[node.id] = _z3_sat_unit(_z3_fp_ftz(z3.fpFMA(rm_n, x, y, z), dt, ftz), sort, node.flags.satfinite)
+            continue
+        if op == NumOp.ROUND_INT:
+            rm_n = _z3_rm(node.flags.rounding)
+            x = _z3_fp_ftz(_to_fp(a(0), sort), dt, ftz)
+            zenv[node.id] = _z3_sat_unit(_z3_fp_ftz(z3.fpRoundToIntegral(rm_n, x), dt, ftz), sort, node.flags.satfinite)
+            continue
+        if op == NumOp.TESTP:
+            src_n = nmap.get(node.args[0]) if node.args else None
+            src_sort = _z3_sort(src_n.dtype) if (src_n is not None and src_n.dtype.is_float) else z3.Float32()
+            x = _to_fp(a(0), src_sort)
+            kind = node.meta_dict().get("testp_kind", "finite")
+            if kind == "notanumber":
+                zenv[node.id] = z3.fpIsNaN(x)
+            elif kind == "number":
+                zenv[node.id] = z3.Not(z3.fpIsNaN(x))
+            elif kind == "infinite":
+                zenv[node.id] = z3.fpIsInf(x)
+            elif kind == "finite":
+                zenv[node.id] = z3.And(z3.Not(z3.fpIsNaN(x)), z3.Not(z3.fpIsInf(x)))
+            elif kind == "subnormal":
+                zenv[node.id] = z3.fpIsSubnormal(x)
+            elif kind == "normal":
+                zenv[node.id] = z3.Or(z3.fpIsNormal(x), z3.fpIsZero(x))
+            else:
+                has_unmodeled_ops = True
+                unmodeled_node_ids.add(node.id)
+                zenv[node.id] = z3.Bool(f"{prefix}{node.id}_testp_unk")
             continue
         if op == NumOp.RCP:
+            rm_n = _z3_rm(node.flags.rounding)
+            need_exact_rcp = (node.flags.rounding != "rn") or node.flags.satfinite
             arg_n = nmap.get(node.args[0])
             if (
                 not node.flags.approx
+                and not need_exact_rcp
                 and arg_n is not None
                 and arg_n.op == NumOp.CONST
                 and arg_n.const_val is not None
@@ -2031,7 +2214,7 @@ def _encode_function_to_z3(
             ):
                 inv_c = _round_to_dtype(1.0 / arg_n.const_val, dt)
                 zenv[node.id] = z3.FPVal(inv_c, sort)
-            elif use_sound_div_sqrt_abstraction or node.flags.approx:
+            elif (use_sound_div_sqrt_abstraction or node.flags.approx) and not need_exact_rcp:
                 x = _z3_fp_ftz(_to_fp(a(0), sort), dt, ftz)
                 y = z3.FP(f"{prefix}{node.id}_rcp", sort)
                 ax = z3.fpAbs(x)
@@ -2071,11 +2254,13 @@ def _encode_function_to_z3(
                 zenv[node.id] = y
             else:
                 x = _z3_fp_ftz(_to_fp(a(0), sort), dt, ftz)
-                zenv[node.id] = _z3_fp_ftz(z3.fpDiv(rne, z3.FPVal(1.0, sort), x), dt, ftz)
+                zenv[node.id] = _z3_sat_unit(_z3_fp_ftz(z3.fpDiv(rm_n, z3.FPVal(1.0, sort), x), dt, ftz), sort, node.flags.satfinite)
             continue
         if op == NumOp.DIV:
+            rm_n = _z3_rm(node.flags.rounding)
+            need_exact_div = (node.flags.rounding != "rn") or node.flags.satfinite
             x, y = _z3_fp_ftz(_to_fp(a(0), sort), dt, ftz), _z3_fp_ftz(_to_fp(a(1), sort), dt, ftz)
-            if use_sound_div_sqrt_abstraction or node.flags.approx:
+            if (use_sound_div_sqrt_abstraction or node.flags.approx) and not need_exact_div:
                 q = z3.FP(f"{prefix}{node.id}_div", sort)
                 one_fp = z3.FPVal(1.0, sort)
                 lo_s, hi_s, _, _ = _safe_rcp_range(dt)
@@ -2104,11 +2289,13 @@ def _encode_function_to_z3(
                     solver.add(z3.Implies(z3.fpEQ(y, one_fp), q == x))
                 zenv[node.id] = q
             else:
-                zenv[node.id] = _z3_fp_ftz(z3.fpDiv(rne, x, y), dt, ftz)
+                zenv[node.id] = _z3_sat_unit(_z3_fp_ftz(z3.fpDiv(rm_n, x, y), dt, ftz), sort, node.flags.satfinite)
             continue
         if op == NumOp.SQRT:
+            rm_n = _z3_rm(node.flags.rounding)
+            need_exact_sqrt = (node.flags.rounding != "rn") or node.flags.satfinite
             x = _z3_fp_ftz(_to_fp(a(0), sort), dt, ftz)
-            if use_sound_div_sqrt_abstraction or node.flags.approx:
+            if (use_sound_div_sqrt_abstraction or node.flags.approx) and not need_exact_sqrt:
                 y = z3.FP(f"{prefix}{node.id}_sqrt", sort)
                 zero_fp = z3.fpZero(sort, False)
                 lo_s, hi_s, lo_r, hi_r = _safe_sqrt_range(dt)
@@ -2125,7 +2312,7 @@ def _encode_function_to_z3(
                 ))
                 zenv[node.id] = y
             else:
-                zenv[node.id] = _z3_fp_ftz(z3.fpSqrt(rne, x), dt, ftz)
+                zenv[node.id] = _z3_sat_unit(_z3_fp_ftz(z3.fpSqrt(rm_n, x), dt, ftz), sort, node.flags.satfinite)
             continue
         if op == NumOp.RSQRT:
             x = _z3_fp_ftz(_to_fp(a(0), sort), dt, ftz)
@@ -2353,7 +2540,16 @@ def _encode_function_to_z3(
                     ),
                 )
             elif tgt.is_float:
-                zenv[node.id] = _to_fp(a(0), _z3_sort(tgt), unsigned=node.flags.unsigned)
+                ts = _z3_sort(tgt)
+                cast_e = _to_fp(a(0), ts, unsigned=node.flags.unsigned, rm=_z3_rm(node.flags.rounding))
+                cast_e = _z3_fp_ftz(cast_e, tgt, ftz)
+                is_ptx_unit_sat = (
+                    fn.backend == "ptx"
+                    and node.flags.satfinite
+                    and ".sat." in node.raw_inst.lower()
+                    and tgt in (NumType.F16, NumType.BF16, NumType.F32, NumType.F64)
+                )
+                zenv[node.id] = _z3_sat_unit(cast_e, ts, is_ptx_unit_sat)
             else:
                 zenv[node.id] = _fp_to_int_z3(a(0), tgt.bitwidth, unsigned=node.flags.unsigned, rounding=node.flags.rounding)
             continue

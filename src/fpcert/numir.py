@@ -122,6 +122,8 @@ class NumOp(str, Enum):
     CMP_GE = "cmp_ge"
     CMP_UNO = "cmp_uno"
     CMP_ORD = "cmp_ord"
+    ROUND_INT = "round_int"
+    TESTP = "testp"
     NOT = "not"
     SELECT = "select"
     PHI = "phi"
