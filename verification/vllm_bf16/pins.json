@@ -8,10 +8,25 @@
   },
   "pr76940": {
     "url": "https://github.com/vllm-project/vllm/pull/76940",
-    "commit": "237144100459ea95dc4d861af79f33fd7b352f2e"
+    "commit": "237144100459ea95dc4d861af79f33fd7b352f2e",
+    "literal_patched_kernel_sha256": "bef2838997d25f76cf50959fb5e5715690ecbbcc234bb459abac54764a2dd08c",
+    "combined_scale_gemm2_kernel_sha256": "053c3e9470c6ab6db240f2fc8804de8bc0ed657bbb0e5e91a538977e223042ea"
+  },
+  "deepseek_v3_checkpoint": {
+    "repo": "deepseek-ai/DeepSeek-V3",
+    "layers_audited": [
+      3,
+      60
+    ]
   },
   "artifacts": {
     "gpu.json": "bce6919d434fda134ed23b5622811597e82ae0ecf8de8938d7ca6e02e427b962",
-    "gpu.py": "b8f72c03bdacf7e0b346aa71a93c499bff81ae5d62c71226acd75d8248442dac"
+    "gpu.py": "b8f72c03bdacf7e0b346aa71a93c499bff81ae5d62c71226acd75d8248442dac",
+    "composition_h200.json": "9737ff68fffd89f4cc99e5ab99c4da81ed398d40081d934a68f85043f1877d0c",
+    "composition_gpu.py": "e146dfac7326b4c910e9f0fe112ae732b1c99e8206e647da0e008884b56ce52f",
+    "dsv3_bounds.json": "b45ab877a396dfef920f83da8a5b18a248449faa727359db939a45cc2c17f6fb",
+    "Composition.lean": "383c2751e539deb6144228ab346e2077e6901f86dd6eb110738154ccd73f07cd",
+    "cert_build.py": "1cda18fbbc4c9a4ee25545dc4b04be501e41ca64acd3786b2d5f5f0215171a2b",
+    "cert_replay.py": "fe563db088d2287f04390d544681f32cf45eaebc2f935cea18d4dfa90c65be5f"
   }
 }
