@@ -1686,13 +1686,28 @@ class TestV320RescanPrecisionAndRegPressure(unittest.TestCase):
 
         fn_o = parse_ptx(ptx_orig).functions[0]
         fn_p = parse_ptx(ptx_patched).functions[0]
-        fn_l = parse_ptx(ptx_leaky).functions[0]
 
-        # 1. Stage A: original flags MASKED_REDUCTION_NAN; patched clears it via selp; leaky keeps it!
+        # 1. Stage A: original flags MASKED_REDUCTION_NAN; patched clears it via selp;
+        # direct (%f4) and indirect (%f5 mul, %f6 ex2) leaks before selp must keep the alert,
+        # while storing the post-selp value (%f7) stays SAFE_STAGE_A!
         self.assertIn("MASKED_REDUCTION_NAN", {h.hazard_kind for h in run_stage_a(fn_o).hazards})
         self.assertEqual(run_stage_a(fn_p).hazards, ())
         self.assertEqual(run_stage_a(fn_p).status, "SAFE_STAGE_A")
-        self.assertIn("MASKED_REDUCTION_NAN", {h.hazard_kind for h in run_stage_a(fn_l).hazards})
+        for leaked_reg in ("%f4", "%f5", "%f6"):
+            fn_leak = parse_ptx(ptx_leaky.replace("[%rd3], %f4;", f"[%rd3], {leaked_reg};")).functions[0]
+            self.assertIn(
+                "MASKED_REDUCTION_NAN",
+                {h.hazard_kind for h in run_stage_a(fn_leak).hazards},
+                f"Stage A must keep MASKED_REDUCTION_NAN when {leaked_reg} escapes before selp",
+            )
+            self.assertIn(
+                "MASKED_REDUCTION_NAN",
+                {h.hazard_kind for h in run_stage_a(fn_leak, assume_finite_inputs=False).hazards},
+                f"Stage A (nonfinite) must keep MASKED_REDUCTION_NAN when {leaked_reg} escapes before selp",
+            )
+        fn_post_selp = parse_ptx(ptx_leaky.replace("[%rd3], %f4;", "[%rd3], %f7;")).functions[0]
+        self.assertEqual(run_stage_a(fn_post_selp).hazards, ())
+        self.assertEqual(run_stage_a(fn_post_selp).status, "SAFE_STAGE_A")
 
         # 2. Stage B SMT with allow_neginf on raw-bit ld.global.b32:
         # Must constrain to (finite OR 0xff800000), NEVER relaxing to +inf or NaN!

@@ -1278,13 +1278,31 @@ def _eval_node(
         t_val, t_topo = _reeval_slice(t_id, t_env)
         f_val, f_topo = _reeval_slice(f_id, f_env)
 
-        def _is_shielded_by_select(nid: str, arm_set: Set[str]) -> bool:
-            """Return True iff every consumer of `nid` stays inside `arm_set | {node.id}`."""
-            allowed = arm_set | {node.id}
-            for consumer in fn.nodes:
-                if nid in consumer.args and consumer.id not in allowed:
-                    return False
-            return True
+        def _is_shielded_by_select(nid: str, arm_id: str, arm_set: Set[str]) -> bool:
+            """Return True iff every forward path from `nid` exits `arm_set` ONLY via `arm_id -> node.id`."""
+            if t_id == f_id:
+                return False
+            consumers_of: Dict[str, List[str]] = {}
+            for cn in fn.nodes:
+                for a in cn.args:
+                    consumers_of.setdefault(a, []).append(cn.id)
+            stack = [nid]
+            visited: Set[str] = {nid}
+            reached_select = False
+            while stack:
+                cur = stack.pop()
+                for dst in consumers_of.get(cur, ()):
+                    if dst == node.id:
+                        if cur != arm_id or cur == cond_id:
+                            return False
+                        reached_select = True
+                        continue
+                    if dst not in arm_set:
+                        return False
+                    if dst not in visited:
+                        visited.add(dst)
+                        stack.append(dst)
+            return reached_select
 
         def _reconcile_arm(arm_id: str, arm_val: AbsVal, arm_topo: List[str]) -> None:
             arm_set = set(arm_topo) | {arm_id}
@@ -1293,13 +1311,8 @@ def _eval_node(
                     h for h in hazards
                     if not (
                         h.node_id in arm_set
-                        and (
-                            h.hazard_kind in ("ZERO_DIV_OR_RCP_INF", "UNEXPECTED_NAN")
-                            or (
-                                h.hazard_kind == "MASKED_REDUCTION_NAN"
-                                and _is_shielded_by_select(h.node_id, arm_set)
-                            )
-                        )
+                        and h.hazard_kind in ("ZERO_DIV_OR_RCP_INF", "UNEXPECTED_NAN", "MASKED_REDUCTION_NAN")
+                        and _is_shielded_by_select(h.node_id, arm_id, arm_set)
                     )
                 ]
             elif arm_val.zero_only_from_narrow_underflow:
