@@ -98,11 +98,125 @@ def _parse_llvm_const(tok: str, expected_dt: NumType) -> Tuple[Optional[float], 
     if _RE_INT.match(t):
         iv = int(t)
         return (float(iv), iv, True)
-    # Vector splat constant e.g. `<float 1.0, float 1.0>` or `splat (float 1.0)`
-    ms = re.search(r"(?:float|double|half|bfloat|i\d+)\s+([+-]?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?|0x[0-9a-fA-F]+|-?\d+)", t)
-    if ms and not t.startswith("%"):
-        return _parse_llvm_const(ms.group(1), expected_dt)
+    # Vector splat constant: `splat (float 1.0)` is uniform; `<ty v0, ty v1, ...>` is ONLY
+    # foldable to a scalar constant when EVERY lane parses to the exact same value (fail-closed otherwise).
+    if t.startswith("splat") and "(" in t and ")" in t:
+        inner_s = t[t.find("(") + 1:t.rfind(")")].strip()
+        parts_s = inner_s.split(None, 1)
+        if len(parts_s) == 2 and not parts_s[1].startswith("%"):
+            return _parse_llvm_const(parts_s[1], expected_dt)
+        return (None, None, False)
+    if t.startswith("<") and t.endswith(">"):
+        elems = [e.strip() for e in t[1:-1].split(",") if e.strip()]
+        if not elems:
+            return (None, None, False)
+        parsed_elems = []
+        for elem in elems:
+            ep = elem.split(None, 1)
+            val_tok = ep[1].strip() if len(ep) == 2 else elem
+            if val_tok.startswith("%"):
+                return (None, None, False)
+            fv_e, iv_e, ok_e = _parse_llvm_const(val_tok, expected_dt)
+            if not ok_e:
+                return (None, None, False)
+            parsed_elems.append((fv_e, iv_e))
+        first = parsed_elems[0]
+        if all(pe == first for pe in parsed_elems[1:]):
+            return (first[0], first[1], True)
+        return (None, None, False)
     return (None, None, False)
+
+
+def _split_top_level_commas(s: str) -> List[str]:
+    """Split on commas at angle/paren/bracket depth 0 so `<float 1.0, float 1.0>` stays intact."""
+    out: List[str] = []
+    cur: List[str] = []
+    da = dp = db = 0
+    for ch in s:
+        if ch == "<":
+            da += 1
+        elif ch == ">":
+            da = max(0, da - 1)
+        elif ch == "(":
+            dp += 1
+        elif ch == ")":
+            dp = max(0, dp - 1)
+        elif ch == "[":
+            db += 1
+        elif ch == "]":
+            db = max(0, db - 1)
+        if ch == "," and da == 0 and dp == 0 and db == 0:
+            out.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    out.append("".join(cur).strip())
+    return out
+
+
+_RE_ATTR_GROUP = re.compile(r"^\s*attributes\s+#(\d+)\s*=\s*\{([^}]*)\}", re.MULTILINE)
+_RE_FTZ_ATTR = re.compile(
+    r'"denormal-fp-math(?:-f32)?"\s*=\s*"(?:preserve-sign|positive-zero)\b'
+)
+
+
+def _classify_llvm_callee(callee: str) -> Tuple[NumOp, bool, bool]:
+    """Boundary-aware LLVM/libm/AMDGCN/Metal AIR callee classifier.
+
+    Returns `(op, propagate_nan, unsigned)`. Unrecognized math functions (e.g. `expm1f`,
+    `exp10f`, `log10f`, `fmodf`, `powf`) strictly return `NumOp.UNKNOWN`.
+    """
+    c = callee.lower()
+    if "simd_max" in c:
+        return (NumOp.REDUCE_MAX, False, False)
+    if "simd_sum" in c:
+        return (NumOp.REDUCE_SUM, False, False)
+    # Explicit denylist for functions whose names contain modeled substrings (expm1, exp10, log10, etc.)
+    if re.search(r"(?:^|[._])(?:__nv_|fast_)?(?:expm1|exp10|frexp|ldexp|log10|logb|ilogb|atanh|asinh|acosh|sinh|cosh|asin|acos|atan2?|cbrt|hypot|pow|fmod|remainder|remquo)[fl]?(?:\.|$)", c):
+        return (NumOp.UNKNOWN, False, False)
+    if re.search(r"(?:^|[._])(?:__nv_|fast_)?erfc[fl]?(?:\.|$)", c):
+        return (NumOp.ERFC, False, False)
+    if re.search(r"(?:^|[._])(?:__nv_|fast_)?erf[fl]?(?:\.|$)", c):
+        return (NumOp.ERF, False, False)
+    if re.search(r"(?:^|[._])(?:__nv_|fast_)?log1p[fl]?(?:\.|$)", c):
+        return (NumOp.LOG1P, False, False)
+    if re.search(r"(?:^|[._])(?:__nv_|fast_)?exp2[fl]?(?:\.|$)", c):
+        return (NumOp.EXP2, False, False)
+    if re.search(r"(?:^|[._])(?:__nv_|fast_)?exp[fl]?(?:\.|$)", c):
+        return (NumOp.EXP, False, False)
+    if re.search(r"(?:^|[._])(?:__nv_|fast_)?log2[fl]?(?:\.|$)", c):
+        return (NumOp.LOG2, False, False)
+    if re.search(r"(?:^|[._])(?:__nv_|fast_)?log[fl]?(?:\.|$)", c):
+        return (NumOp.LOG, False, False)
+    if "amdgcn.rsq" in c or re.search(r"(?:^|[._])(?:__nv_|fast_)?rsqrt[fl]?(?:\.|$)", c):
+        return (NumOp.RSQRT, False, False)
+    if re.search(r"(?:^|[._])(?:__nv_|fast_)?sqrt[fl]?(?:\.|$)", c):
+        return (NumOp.SQRT, False, False)
+    if "amdgcn.rcp" in c or "air.fast_rcp" in c or re.search(r"(?:^|[._])(?:__nv_|fast_)?rcp[fl]?(?:\.|$)", c):
+        return (NumOp.RCP, False, False)
+    if re.search(r"(?:^|[._])(?:__nv_)?(?:fma|fmuladd)[fl]?(?:\.|$)", c):
+        return (NumOp.FMA, False, False)
+    if re.search(r"(?:^|[._])(?:__nv_)?f?abs[fl]?(?:\.|$)", c):
+        return (NumOp.ABS, False, False)
+    if re.search(r"(?:^|[._])(?:__nv_|fast_)?tanh[fl]?(?:\.|$)", c):
+        return (NumOp.TANH, False, False)
+    if re.search(r"(?:^|[._])(?:__nv_|fast_)?sin[fl]?(?:\.|$)", c):
+        return (NumOp.SIN, False, False)
+    if re.search(r"(?:^|[._])(?:__nv_|fast_)?cos[fl]?(?:\.|$)", c):
+        return (NumOp.COS, False, False)
+    if re.search(r"(?:^|[._])(?:__nv_)?(?:maxnum|fmax)(?:\.|$)", c) or "air.max" in c:
+        return (NumOp.MAX, False, False)
+    if re.search(r"(?:^|[._])maximum(?:\.|$)", c):
+        return (NumOp.MAX, True, False)
+    if re.search(r"(?:^|[._])umax(?:\.|$)", c):
+        return (NumOp.MAX, False, True)
+    if re.search(r"(?:^|[._])(?:__nv_)?(?:minnum|fmin)(?:\.|$)", c) or "air.min" in c:
+        return (NumOp.MIN, False, False)
+    if re.search(r"(?:^|[._])minimum(?:\.|$)", c):
+        return (NumOp.MIN, True, False)
+    if re.search(r"(?:^|[._])umin(?:\.|$)", c):
+        return (NumOp.MIN, False, True)
+    return (NumOp.UNKNOWN, False, False)
 
 
 def _detect_backend(text: str, triple: str) -> Tuple[str, str]:
@@ -385,79 +499,86 @@ def _parse_single_llvm_function(
             is_fp = rhs_clean.startswith("fcmp ")
             mc = re.match(
                 r"(?:f|i)cmp\s+(?:(?:fast|nnan|ninf|nsz|arcp|contract|afn|reassoc)\s+)*"
-                rf"([a-z]+)\s+({_RE_LLVM_TY})\s+([^,]+),\s*(.+)$",
+                rf"([a-z]+)\s+({_RE_LLVM_TY})\s+(.+)$",
                 rhs_clean,
             )
             if mc:
-                pred, tstr, a_tok, b_tok = mc.group(1), mc.group(2), mc.group(3), mc.group(4)
-                dt = _llvm_type_to_numtype(tstr)
-                cmp_map = {
-                    "oeq": NumOp.CMP_EQ, "ueq": NumOp.CMP_EQ, "eq": NumOp.CMP_EQ,
-                    "one": NumOp.CMP_NE, "une": NumOp.CMP_NE, "ne": NumOp.CMP_NE,
-                    "olt": NumOp.CMP_LT, "ult": NumOp.CMP_LT, "slt": NumOp.CMP_LT,
-                    "ole": NumOp.CMP_LE, "ule": NumOp.CMP_LE, "sle": NumOp.CMP_LE,
-                    "ogt": NumOp.CMP_GT, "ugt": NumOp.CMP_GT, "sgt": NumOp.CMP_GT,
-                    "oge": NumOp.CMP_GE, "uge": NumOp.CMP_GE, "sge": NumOp.CMP_GE,
-                    "uno": NumOp.CMP_UNO, "ord": NumOp.CMP_ORD,
-                }
-                if pred in ("true", "false"):
-                    nid = fresh_id("const")
+                pred, tstr, op_rest = mc.group(1), mc.group(2), mc.group(3)
+                cmp_ops = _split_top_level_commas(op_rest)
+                if len(cmp_ops) < 2:
+                    cmp_ops = []
+                if cmp_ops:
+                    a_tok, b_tok = cmp_ops[0], cmp_ops[1]
+                    dt = _llvm_type_to_numtype(tstr)
+                    cmp_map = {
+                        "oeq": NumOp.CMP_EQ, "ueq": NumOp.CMP_EQ, "eq": NumOp.CMP_EQ,
+                        "one": NumOp.CMP_NE, "une": NumOp.CMP_NE, "ne": NumOp.CMP_NE,
+                        "olt": NumOp.CMP_LT, "ult": NumOp.CMP_LT, "slt": NumOp.CMP_LT,
+                        "ole": NumOp.CMP_LE, "ule": NumOp.CMP_LE, "sle": NumOp.CMP_LE,
+                        "ogt": NumOp.CMP_GT, "ugt": NumOp.CMP_GT, "sgt": NumOp.CMP_GT,
+                        "oge": NumOp.CMP_GE, "uge": NumOp.CMP_GE, "sge": NumOp.CMP_GE,
+                        "uno": NumOp.CMP_UNO, "ord": NumOp.CMP_ORD,
+                    }
+                    if pred in ("true", "false"):
+                        nid = fresh_id("const")
+                        add_node(NumNode(
+                            id=nid, op=NumOp.CONST, dtype=NumType.I1,
+                            const_int=(1 if pred == "true" else 0),
+                            flags=flags, path_preds=cur_preds, block=cur_block,
+                            source_line=lineno, raw_inst=line,
+                        ))
+                        ssa_map[dst] = nid
+                        continue
+                    cop = cmp_map.get(pred, NumOp.UNKNOWN)
+                    a_id = resolve(a_tok, dt, lineno)
+                    b_id = resolve(b_tok, dt, lineno)
+                    cmp_flags = NumFlags(
+                        ftz=flags.ftz,
+                        approx=flags.approx,
+                        satfinite=flags.satfinite,
+                        nnan=flags.nnan,
+                        ninf=flags.ninf,
+                        nsz=flags.nsz,
+                        arcp=flags.arcp,
+                        reassoc=flags.reassoc,
+                        fast=flags.fast,
+                        rounding=flags.rounding,
+                        denorms_disabled=flags.denorms_disabled,
+                        unsigned=(not is_fp and pred in ("ugt", "uge", "ult", "ule")),
+                        unordered=(is_fp and pred in ("ueq", "une", "ult", "ule", "ugt", "uge", "uno")),
+                    )
+                    nid = fresh_id("cmp")
                     add_node(NumNode(
-                        id=nid, op=NumOp.CONST, dtype=NumType.I1,
-                        const_int=(1 if pred == "true" else 0),
-                        flags=flags, path_preds=cur_preds, block=cur_block,
-                        source_line=lineno, raw_inst=line,
+                        id=nid, op=cop, dtype=NumType.I1, args=(a_id, b_id),
+                        flags=cmp_flags, path_preds=cur_preds, block=cur_block,
+                        source_line=lineno, raw_inst=line, meta=(("cmp_pred", pred),),
                     ))
                     ssa_map[dst] = nid
                     continue
-                cop = cmp_map.get(pred, NumOp.UNKNOWN)
-                a_id = resolve(a_tok, dt, lineno)
-                b_id = resolve(b_tok, dt, lineno)
-                cmp_flags = NumFlags(
-                    ftz=flags.ftz,
-                    approx=flags.approx,
-                    satfinite=flags.satfinite,
-                    nnan=flags.nnan,
-                    ninf=flags.ninf,
-                    nsz=flags.nsz,
-                    arcp=flags.arcp,
-                    reassoc=flags.reassoc,
-                    fast=flags.fast,
-                    rounding=flags.rounding,
-                    denorms_disabled=flags.denorms_disabled,
-                    unsigned=(not is_fp and pred in ("ugt", "uge", "ult", "ule")),
-                    unordered=(is_fp and pred in ("ueq", "une", "ult", "ule", "ugt", "uge", "uno")),
-                )
-                nid = fresh_id("cmp")
-                add_node(NumNode(
-                    id=nid, op=cop, dtype=NumType.I1, args=(a_id, b_id),
-                    flags=cmp_flags, path_preds=cur_preds, block=cur_block,
-                    source_line=lineno, raw_inst=line, meta=(("cmp_pred", pred),),
-                ))
-                ssa_map[dst] = nid
-                continue
 
         # `select [flags] i1|<N x i1> %c, <ty> %a, <ty> %b`
         if rhs_clean.startswith("select "):
             ms = re.match(
                 r"select\s+(?:(?:fast|nnan|ninf|nsz|arcp|contract|afn|reassoc)\s+)*"
-                r"(?:i1|<\s*\d+\s*x\s*i1\s*>)\s+([^,]+),\s*([^,]+),\s*(.+)$",
+                r"(?:i1|<\s*\d+\s*x\s*i1\s*>)\s+(.+)$",
                 rhs_clean,
             )
             if ms:
-                c_tok, t_tok, f_tok = ms.group(1), ms.group(2), ms.group(3)
-                dt, _ = _leading_type_and_rest(t_tok)
-                c_id = resolve(c_tok, NumType.I1, lineno)
-                t_id = resolve(t_tok, dt, lineno)
-                f_id = resolve(f_tok, dt, lineno)
-                nid = fresh_id("select")
-                add_node(NumNode(
-                    id=nid, op=NumOp.SELECT, dtype=dt, args=(c_id, t_id, f_id),
-                    flags=flags, path_preds=cur_preds, block=cur_block,
-                    source_line=lineno, raw_inst=line,
-                ))
-                ssa_map[dst] = nid
-                continue
+                sel_ops = _split_top_level_commas(ms.group(1))
+                if len(sel_ops) >= 3:
+                    c_tok, t_tok, f_tok = sel_ops[0], sel_ops[1], sel_ops[2]
+                    dt, _ = _leading_type_and_rest(t_tok)
+                    c_id = resolve(c_tok, NumType.I1, lineno)
+                    t_id = resolve(t_tok, dt, lineno)
+                    f_id = resolve(f_tok, dt, lineno)
+                    nid = fresh_id("select")
+                    add_node(NumNode(
+                        id=nid, op=NumOp.SELECT, dtype=dt, args=(c_id, t_id, f_id),
+                        flags=flags, path_preds=cur_preds, block=cur_block,
+                        source_line=lineno, raw_inst=line,
+                    ))
+                    ssa_map[dst] = nid
+                    continue
 
         # `phi <type> [ %v1, %bb1 ], [ %v2, %bb2 ]`
         if rhs_clean.startswith("phi "):
@@ -490,56 +611,8 @@ def _parse_single_llvm_function(
                 arg_list = [a.strip() for a in args_raw.split(",") if a.strip()]
                 arg_ids = tuple(resolve(a, dt, lineno) for a in arg_list)
 
-                # Classify callee across LLVM, libm, AMDGCN, and Metal AIR!
-                cop = NumOp.UNKNOWN
-                if "erfc" in callee:
-                    cop = NumOp.ERFC
-                elif re.search(r"(?:^|\.)erf[fl]?$", callee) or callee in ("erf", "erff", "erfl"):
-                    cop = NumOp.ERF
-                elif "log1p" in callee:
-                    cop = NumOp.LOG1P
-                elif "exp2" in callee:
-                    cop = NumOp.EXP2
-                elif "exp" in callee:
-                    cop = NumOp.EXP
-                elif "log2" in callee:
-                    cop = NumOp.LOG2
-                elif "log" in callee:
-                    cop = NumOp.LOG
-                elif "rsqrt" in callee or "amdgcn.rsq" in callee:
-                    cop = NumOp.RSQRT
-                elif "sqrt" in callee:
-                    cop = NumOp.SQRT
-                elif "amdgcn.rcp" in callee or "air.fast_rcp" in callee:
-                    cop = NumOp.RCP
-                elif "fma" in callee or "fmuladd" in callee:
-                    cop = NumOp.FMA
-                elif "fabs" in callee or "abs" in callee:
-                    cop = NumOp.ABS
-                elif "tanh" in callee:
-                    cop = NumOp.TANH
-                elif "simd_max" in callee:
-                    cop = NumOp.REDUCE_MAX
-                elif "simd_sum" in callee:
-                    cop = NumOp.REDUCE_SUM
-                prop_nan = False
-                is_unsig = False
-                if "maxnum" in callee or "air.max" in callee or "fmax" in callee:
-                    cop = NumOp.MAX
-                elif "maximum" in callee:
-                    cop = NumOp.MAX
-                    prop_nan = True
-                elif "umax" in callee:
-                    cop = NumOp.MAX
-                    is_unsig = True
-                elif "minnum" in callee or "air.min" in callee or "fmin" in callee:
-                    cop = NumOp.MIN
-                elif "minimum" in callee:
-                    cop = NumOp.MIN
-                    prop_nan = True
-                elif "umin" in callee:
-                    cop = NumOp.MIN
-                    is_unsig = True
+                # Classify callee across LLVM, libm, AMDGCN, and Metal AIR using strict boundary matching.
+                cop, prop_nan, is_unsig = _classify_llvm_callee(callee)
 
                 call_flags = NumFlags(
                     ftz=flags.ftz, approx=flags.approx, satfinite=flags.satfinite,
@@ -616,37 +689,40 @@ def _parse_single_llvm_function(
         mbin = re.match(
             r"(fadd|fsub|fmul|fdiv|add|sub|mul|sdiv|udiv|shl|lshr|ashr|and|or|xor)\s+"
             r"(?:(?:fast|nnan|ninf|nsz|arcp|contract|afn|reassoc|nsw|nuw|exact)\s+)*"
-            rf"({_RE_LLVM_TY})\s+([^,]+),\s*(.+)$",
+            rf"({_RE_LLVM_TY})\s+(.+)$",
             rhs_clean,
         )
         if mbin:
-            bop_s, tstr, a_tok, b_tok = mbin.group(1), mbin.group(2), mbin.group(3), mbin.group(4)
-            dt = _llvm_type_to_numtype(tstr)
-            bin_map = {
-                "fadd": NumOp.ADD, "fsub": NumOp.SUB, "fmul": NumOp.MUL, "fdiv": NumOp.DIV,
-                "add": NumOp.IADD, "sub": NumOp.ISUB, "mul": NumOp.IMUL,
-                "sdiv": NumOp.IDIV, "udiv": NumOp.IDIV,
-                "shl": NumOp.SHL, "lshr": NumOp.LSHR, "ashr": NumOp.ASHR,
-                "and": NumOp.AND, "or": NumOp.OR, "xor": NumOp.XOR,
-            }
-            op_enum = bin_map[bop_s]
-            a_id = resolve(a_tok, dt, lineno)
-            b_id = resolve(b_tok, dt, lineno)
-            nid = fresh_id(op_enum.value)
-            bin_flags = NumFlags(
-                ftz=flags.ftz, approx=flags.approx, satfinite=flags.satfinite,
-                nnan=flags.nnan, ninf=flags.ninf, nsz=flags.nsz, arcp=flags.arcp,
-                reassoc=flags.reassoc, fast=flags.fast, rounding=flags.rounding,
-                denorms_disabled=flags.denorms_disabled,
-                unsigned=(bop_s == "udiv"),
-            )
-            add_node(NumNode(
-                id=nid, op=op_enum, dtype=dt, args=(a_id, b_id),
-                flags=bin_flags, path_preds=cur_preds, block=cur_block,
-                source_line=lineno, raw_inst=line,
-            ))
-            ssa_map[dst] = nid
-            continue
+            bop_s, tstr, bin_rest = mbin.group(1), mbin.group(2), mbin.group(3)
+            bin_ops = _split_top_level_commas(bin_rest)
+            if len(bin_ops) >= 2:
+                a_tok, b_tok = bin_ops[0], bin_ops[1]
+                dt = _llvm_type_to_numtype(tstr)
+                bin_map = {
+                    "fadd": NumOp.ADD, "fsub": NumOp.SUB, "fmul": NumOp.MUL, "fdiv": NumOp.DIV,
+                    "add": NumOp.IADD, "sub": NumOp.ISUB, "mul": NumOp.IMUL,
+                    "sdiv": NumOp.IDIV, "udiv": NumOp.IDIV,
+                    "shl": NumOp.SHL, "lshr": NumOp.LSHR, "ashr": NumOp.ASHR,
+                    "and": NumOp.AND, "or": NumOp.OR, "xor": NumOp.XOR,
+                }
+                op_enum = bin_map[bop_s]
+                a_id = resolve(a_tok, dt, lineno)
+                b_id = resolve(b_tok, dt, lineno)
+                nid = fresh_id(op_enum.value)
+                bin_flags = NumFlags(
+                    ftz=flags.ftz, approx=flags.approx, satfinite=flags.satfinite,
+                    nnan=flags.nnan, ninf=flags.ninf, nsz=flags.nsz, arcp=flags.arcp,
+                    reassoc=flags.reassoc, fast=flags.fast, rounding=flags.rounding,
+                    denorms_disabled=flags.denorms_disabled,
+                    unsigned=(bop_s == "udiv"),
+                )
+                add_node(NumNode(
+                    id=nid, op=op_enum, dtype=dt, args=(a_id, b_id),
+                    flags=bin_flags, path_preds=cur_preds, block=cur_block,
+                    source_line=lineno, raw_inst=line,
+                ))
+                ssa_map[dst] = nid
+                continue
 
         # Fail-closed fallback: any unhandled assignment (e.g. `frem`, `extractelement`, `shufflevector`)
         # MUST bind `dst` to NumOp.UNKNOWN so downstream uses never become finite INPUTs!
@@ -688,11 +764,12 @@ def parse_llvm_ir(text: str, source_file: str = "<memory>") -> NumModule:
     if mt:
         triple = mt.group(1)
     backend, target_arch = _detect_backend(text, triple)
-    denorms_disabled = (
-        "air.compile.denorms_disable" in text
-        or '"denormal-fp-math"="preserve-sign' in text
-        or '"denormal-fp-math-f32"="preserve-sign' in text
-    )
+    # Metal AIR compile option is genuinely module-scoped; LLVM `denormal-fp-math*` attributes
+    # are strictly per-function via attribute groups (`attributes #N = { ... }`)!
+    module_air_denorms_disabled = "air.compile.denorms_disable" in text
+    attr_groups: Dict[str, str] = {
+        m.group(1): m.group(2) for m in _RE_ATTR_GROUP.finditer(text)
+    }
 
     lines = list(enumerate(text.splitlines(), 1))
     funcs: List[NumFunction] = []
@@ -704,12 +781,24 @@ def parse_llvm_ir(text: str, source_file: str = "<memory>") -> NumModule:
         if md:
             fname = md.group(1) or md.group(2)
             params = md.group(3)
-            # Advance to opening brace '{'
+            # Advance to opening brace '{' and collect the full function header for per-function attrs
             j = i
+            header_parts: List[str] = []
             while j < n and "{" not in lines[j][1]:
+                header_parts.append(lines[j][1])
                 j += 1
             if j >= n:
                 break
+            header_parts.append(lines[j][1].split("{", 1)[0])
+            header_text = " ".join(header_parts)
+            # Resolve `#N` attribute groups referenced on this function definition ONLY
+            header_no_meta = re.sub(r"![A-Za-z0-9_.]+.*$", "", header_text)
+            fn_attr_ids = re.findall(r"#(\d+)\b", header_no_meta)
+            fn_denorms_disabled = (
+                module_air_denorms_disabled
+                or bool(_RE_FTZ_ATTR.search(header_no_meta))
+                or any(bool(_RE_FTZ_ATTR.search(attr_groups.get(aid, ""))) for aid in fn_attr_ids)
+            )
             body: List[Tuple[int, str]] = []
             depth = lines[j][1].count("{") - lines[j][1].count("}")
             k = j + 1
@@ -725,7 +814,7 @@ def parse_llvm_ir(text: str, source_file: str = "<memory>") -> NumModule:
                 k += 1
             funcs.append(
                 _parse_single_llvm_function(
-                    fname, params, body, backend, target_arch, denorms_disabled, source_file, ir_hash
+                    fname, params, body, backend, target_arch, fn_denorms_disabled, source_file, ir_hash
                 )
             )
             i = k

@@ -808,31 +808,40 @@ def _parse_single_ttir_function(
             continue
 
         # `tt.extern_elementwise` (libdevice e.g. `__nv_log1pf`, `__nv_erfcf`, `__nv_erff`)
+        # Strict boundary-aware matching so `__nv_expm1f` / `__nv_log10f` never misclassify as EXP/LOG!
         if rhs.startswith("tt.extern_elementwise "):
             refs = _RE_SSA_REF.findall(rhs)
             sym_m = re.search(r'symbol\s*=\s*"([^"]+)"', rhs)
             sym = sym_m.group(1).lower() if sym_m else ""
             ext_op = NumOp.UNKNOWN
-            if "log1p" in sym:
+            if re.search(r"(?:^|_)(?:expm1|exp10|frexp|ldexp|log10|logb|ilogb|atanh|asinh|acosh|sinh|cosh|asin|acos|atan2?|cbrt|hypot|pow|fmod|remainder|remquo)[fl]?$", sym):
+                ext_op = NumOp.UNKNOWN
+            elif re.search(r"(?:^|_)log1p[fl]?$", sym):
                 ext_op = NumOp.LOG1P
-            elif "erfc" in sym:
+            elif re.search(r"(?:^|_)erfc[fl]?$", sym):
                 ext_op = NumOp.ERFC
-            elif "erf" in sym:
+            elif re.search(r"(?:^|_)erf[fl]?$", sym):
                 ext_op = NumOp.ERF
-            elif "tanh" in sym:
+            elif re.search(r"(?:^|_)tanh[fl]?$", sym):
                 ext_op = NumOp.TANH
-            elif "exp2" in sym:
+            elif re.search(r"(?:^|_)exp2[fl]?$", sym):
                 ext_op = NumOp.EXP2
-            elif "exp" in sym:
+            elif re.search(r"(?:^|_)exp[fl]?$", sym):
                 ext_op = NumOp.EXP
-            elif "log2" in sym:
+            elif re.search(r"(?:^|_)log2[fl]?$", sym):
                 ext_op = NumOp.LOG2
-            elif "log" in sym:
+            elif re.search(r"(?:^|_)log[fl]?$", sym):
                 ext_op = NumOp.LOG
-            elif "rsqrt" in sym:
+            elif re.search(r"(?:^|_)rsqrt[fl]?$", sym):
                 ext_op = NumOp.RSQRT
-            elif "sqrt" in sym:
+            elif re.search(r"(?:^|_)sqrt[fl]?$", sym):
                 ext_op = NumOp.SQRT
+            elif re.search(r"(?:^|_)sin[fl]?$", sym):
+                ext_op = NumOp.SIN
+            elif re.search(r"(?:^|_)cos[fl]?$", sym):
+                ext_op = NumOp.COS
+            elif re.search(r"(?:^|_)f?abs[fl]?$", sym):
+                ext_op = NumOp.ABS
             if refs:
                 arg_ids = tuple(resolve(r, dt, lineno) for r in refs)
                 nid = fresh_id("ext")
