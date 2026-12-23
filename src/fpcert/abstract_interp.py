@@ -15,6 +15,7 @@ into Stage B (bit-exact Z3 QF_FP + QF_BV + MPFR-200).
 """
 from __future__ import annotations
 
+from fractions import Fraction
 import math
 import time
 from dataclasses import dataclass, field
@@ -69,6 +70,8 @@ class AbsVal:
     from_exp_underflow: bool = False
     # True if value represents an erf/tanh/sigmoid output bounded in [-1, 1]
     bounded_unit_tail: bool = False
+    # True if +-Inf can only arise from finite magnitude overflow (not rcp/div by zero)
+    inf_from_finite_overflow: bool = False
 
     @property
     def may_be_zero(self) -> bool:
@@ -142,10 +145,11 @@ class StageAResult:
     node_count: int
     hazards: Tuple[HazardFinding, ...]
     suspicious_roots: Tuple[str, ...]
-    status: str  # SAFE_STAGE_A or SUSPECT_CONES_FOUND
+    status: str  # SAFE_STAGE_A, SUSPECT_CONES_FOUND, or UNMODELED_OPS_PRESENT
+    unmodeled_nodes: Tuple[str, ...] = ()
 
     def to_dict(self) -> Dict[str, object]:
-        return {
+        out: Dict[str, object] = {
             "function_name": self.function_name,
             "backend": self.backend,
             "target_arch": self.target_arch,
@@ -156,6 +160,79 @@ class StageAResult:
             "suspicious_roots": list(self.suspicious_roots),
             "hazards": [h.to_dict() for h in self.hazards],
         }
+        if self.unmodeled_nodes:
+            out["unmodeled_nodes"] = list(self.unmodeled_nodes)
+        return out
+
+
+def _round_fraction_ieee(val: Fraction, dtype: NumType, rounding: str = "rn") -> float:
+    """Zero-dependency exact IEEE-754 rounding of a Fraction for Stage A singleton folding."""
+    if val == 0:
+        return 0.0
+    neg = val < 0
+    aval = -val if neg else val
+    fmt_params = {
+        NumType.F16: (11, -14, 15),
+        NumType.BF16: (8, -126, 127),
+        NumType.F32: (24, -126, 127),
+        NumType.F64: (53, -1022, 1023),
+    }
+    prec, emin, emax = fmt_params.get(dtype, (24, -126, 127))
+    # Find floor(log2(aval)) exactly via bit_length
+    num, den = aval.numerator, aval.denominator
+    e = num.bit_length() - den.bit_length()
+    if (num << max(0, -e)) < (den << max(0, e)):
+        e -= 1
+    if e > emax:
+        # Overflow: rn/inf-directed -> inf; toward-zero / opposite -> max_finite
+        r = (rounding or "rn").lower()[:2]
+        if r == "rz" or (r == "rm" and not neg) or (r == "rp" and neg):
+            mf = format_max_finite(dtype.value)
+            return -mf if neg else mf
+        return -math.inf if neg else math.inf
+    ulp_exp = max(e, emin) - (prec - 1)
+    if ulp_exp >= 0:
+        scaled = aval / Fraction(1 << ulp_exp)
+    else:
+        scaled = aval * Fraction(1 << (-ulp_exp))
+    q_floor = scaled.numerator // scaled.denominator
+    rem = scaled - q_floor
+    r = (rounding or "rn").lower()[:2]
+    if rem == 0:
+        q = q_floor
+    elif r == "rp":
+        q = q_floor if neg else (q_floor + 1)
+    elif r == "rm":
+        q = (q_floor + 1) if neg else q_floor
+    elif r == "rz":
+        q = q_floor
+    else:  # rn (ties-to-even)
+        if rem > Fraction(1, 2) or (rem == Fraction(1, 2) and (q_floor & 1) == 1):
+            q = q_floor + 1
+        else:
+            q = q_floor
+    res_frac = (Fraction(q) * Fraction(1 << ulp_exp)) if ulp_exp >= 0 else (Fraction(q) / Fraction(1 << (-ulp_exp)))
+    res_f = float(res_frac)
+    if res_f > format_max_finite(dtype.value):
+        return -math.inf if neg else math.inf
+    return -res_f if neg else res_f
+
+
+def _clamp_ptx_sat_absval(av: AbsVal, sat: bool) -> AbsVal:
+    if not sat:
+        return av
+    if av.may_be_nan and not (av.specs & (SpecFlags.ALL_FINITE | SpecFlags.INF)):
+        return AbsVal(dtype=av.dtype, specs=SpecFlags.POS_ZERO, lo=0.0, hi=0.0)
+    lo = 0.0 if (math.isnan(av.lo) or av.lo < 0.0) else min(1.0, av.lo)
+    hi = 0.0 if (math.isnan(av.hi) or av.hi < 0.0) else min(1.0, av.hi)
+    if av.may_be_nan:
+        lo = 0.0
+    sp = SpecFlags.NONE
+    if lo == 0.0:
+        sp |= SpecFlags.POS_ZERO
+    if hi > 0.0:
+        sp |= SpecFlags.POS_FIN
+    return AbsVal(dtype=av.dtype, specs=sp or SpecFlags.POS_ZERO, lo=lo, hi=hi)
 
 
 def _absval_from_const(val: Optional[float], ival: Optional[int], dtype: NumType) -> AbsVal:
@@ -833,11 +910,30 @@ def _eval_node(
         elif a.zero_sources and b.zero_sources:
             zs = a.zero_sources | b.zero_sources
 
-        # Interval product when both finite; preserve exact sign bounds when multiplying by signed constants (e.g. log2(e))
+        # Interval product when both finite; detect IEEE overflow to +-Inf and exact singleton rounding/PTX .sat!
+        is_ptx_sat = (fn.backend == "ptx" and node.flags.satfinite and node.dtype.is_float)
+        had_inf_in = a.may_be_inf or b.may_be_inf
+        overflowed_inf = False
         lo, hi = -math.inf, math.inf
         if all(math.isfinite(x) for x in (a.lo, a.hi, b.lo, b.hi)):
+            if a.lo == a.hi and b.lo == b.hi and node.dtype.is_float:
+                exact_p = _round_fraction_ieee(Fraction(a.lo) * Fraction(b.lo), node.dtype, node.flags.rounding)
+                if ftz and abs(exact_p) < format_min_normal(node.dtype.value):
+                    exact_p = 0.0
+                av_s = _absval_from_const(exact_p, None, node.dtype)
+                return _clamp_ptx_sat_absval(av_s, is_ptx_sat)
             prods = (a.lo * b.lo, a.lo * b.hi, a.hi * b.lo, a.hi * b.hi)
             lo, hi = min(prods), max(prods)
+            if node.dtype.is_float:
+                max_fin = format_max_finite(node.dtype.value)
+                if hi > max_fin:
+                    sp |= SpecFlags.POS_INF
+                    hi = math.inf
+                    overflowed_inf = True
+                if lo < -max_fin:
+                    sp |= SpecFlags.NEG_INF
+                    lo = -math.inf
+                    overflowed_inf = True
             min_norm = format_min_normal(node.dtype.value)
             if lo >= min_norm:
                 sp &= ~SpecFlags.SUB
@@ -856,11 +952,21 @@ def _eval_node(
         if not a.may_be_subnormal and not b.may_be_subnormal and not a.may_be_zero and not b.may_be_zero:
             if a.lo >= 1.0 or b.lo >= 1.0 or (a.lo > 0 and b.lo > 0 and a.lo * b.lo >= format_min_normal(node.dtype.value)):
                 sp &= ~SpecFlags.SUB
-        return AbsVal(
+        only_ovf_inf = (
+            (overflowed_inf and not had_inf_in)
+            or (
+                had_inf_in
+                and (not a.may_be_inf or a.inf_from_finite_overflow)
+                and (not b.may_be_inf or b.inf_from_finite_overflow)
+            )
+        )
+        av_mul = AbsVal(
             dtype=node.dtype, specs=sp, lo=lo, hi=hi,
             zero_sources=zs,
             zero_only_from_narrow_underflow=(a.zero_only_from_narrow_underflow or b.zero_only_from_narrow_underflow),
+            inf_from_finite_overflow=only_ovf_inf,
         )
+        return _clamp_ptx_sat_absval(av_mul, is_ptx_sat)
 
     if op in (NumOp.ADD, NumOp.SUB):
         a = _apply_ftz(arg(0), ftz)
@@ -933,6 +1039,21 @@ def _eval_node(
                     details={"lhs": node.args[0], "rhs": node.args[1]},
                 ))
 
+        is_ptx_sat = (fn.backend == "ptx" and node.flags.satfinite and node.dtype.is_float)
+        if (
+            a.lo == a.hi
+            and b_eff.lo == b_eff.hi
+            and math.isfinite(a.lo)
+            and math.isfinite(b_eff.lo)
+            and node.dtype.is_float
+            and not a.may_be_nan
+            and not b_eff.may_be_nan
+        ):
+            exact_s = _round_fraction_ieee(Fraction(a.lo) + Fraction(b_eff.lo), node.dtype, node.flags.rounding)
+            if ftz and abs(exact_s) < format_min_normal(node.dtype.value):
+                exact_s = 0.0
+            return _clamp_ptx_sat_absval(_absval_from_const(exact_s, None, node.dtype), is_ptx_sat)
+
         if math.isfinite(a.lo) and math.isfinite(b_eff.lo):
             lo = a.lo + b_eff.lo
         elif (a.lo == math.inf and b_eff.lo > -math.inf) or (b_eff.lo == math.inf and a.lo > -math.inf):
@@ -946,6 +1067,15 @@ def _eval_node(
             hi = -math.inf
         else:
             hi = math.inf
+
+        if node.dtype.is_float:
+            max_fin = format_max_finite(node.dtype.value)
+            if hi > max_fin:
+                sp |= SpecFlags.POS_INF
+                hi = math.inf
+            if lo < -max_fin:
+                sp |= SpecFlags.NEG_INF
+                lo = -math.inf
 
         # Exact softmax / online-max invariant: `x - reduce_max(x) <= 0.0` and `x - max(x, y) <= 0.0` whenever not NaN!
         if op == NumOp.SUB and len(node.args) >= 2:
@@ -971,13 +1101,14 @@ def _eval_node(
             sp &= ~(SpecFlags.ZERO | SpecFlags.NEG_SUB | SpecFlags.NEG_FIN | SpecFlags.NEG_INF)
         elif lo >= 0.0 and not (sp & SpecFlags.NAN):
             sp &= ~(SpecFlags.NEG_SUB | SpecFlags.NEG_FIN | SpecFlags.NEG_INF)
-        return AbsVal(
+        av_add = AbsVal(
             dtype=node.dtype,
             specs=sp,
             lo=lo,
             hi=hi,
             from_exp_underflow=(a_is_one and b_eff.from_exp_underflow) or (b_is_one and a.from_exp_underflow),
         )
+        return _clamp_ptx_sat_absval(av_add, is_ptx_sat)
 
     if op == NumOp.FMA:
         a, b, c = arg(0), arg(1), arg(2)
@@ -1143,7 +1274,7 @@ def _eval_node(
                             "provenance": quirk.provenance,
                         },
                     ))
-                elif a.may_be_inf and quirk.target_format in ("fp8_e4m3fn", "fp4_e2m1"):
+                elif a.may_be_inf and not a.inf_from_finite_overflow and quirk.target_format in ("fp8_e4m3fn", "fp4_e2m1"):
                     hazards.append(HazardFinding(
                         hazard_kind="SILENT_SATURATION_CORRUPTION",
                         severity_hint=(
@@ -1366,9 +1497,20 @@ def _eval_node(
             acc = _join(acc, arg(i), node.dtype)
         return acc
 
+    if op == NumOp.ROUND_INT and node.args:
+        a = _apply_ftz(arg(0), ftz)
+        sp = a.specs & ~SpecFlags.SUB
+        if a.may_be_subnormal or (a.lo <= 0.0 <= a.hi):
+            sp |= SpecFlags.POS_ZERO
+        lo_r = math.floor(a.lo) if math.isfinite(a.lo) else a.lo
+        hi_r = math.ceil(a.hi) if math.isfinite(a.hi) else a.hi
+        av_r = AbsVal(dtype=node.dtype, specs=sp, lo=lo_r, hi=hi_r)
+        return _clamp_ptx_sat_absval(av_r, fn.backend == "ptx" and node.flags.satfinite)
+
     if op in (
         NumOp.CMP_EQ, NumOp.CMP_NE, NumOp.CMP_LT, NumOp.CMP_LE,
-        NumOp.CMP_GT, NumOp.CMP_GE, NumOp.CMP_UNO, NumOp.CMP_ORD, NumOp.NOT,
+        NumOp.CMP_GT, NumOp.CMP_GE, NumOp.CMP_UNO, NumOp.CMP_ORD,
+        NumOp.TESTP, NumOp.NOT,
     ):
         return AbsVal(dtype=NumType.I1, specs=SpecFlags.POS_ZERO | SpecFlags.POS_FIN, lo=0.0, hi=1.0, ilo=0, ihi=1)
 
@@ -1434,7 +1576,34 @@ def run_stage_a(
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     roots = tuple(dict.fromkeys(h.node_id for h in hazards))
-    status = "SUSPECT_CONES_FOUND" if hazards else "SAFE_STAGE_A"
+
+    # Fail-closed Stage A completeness check: never report SAFE_STAGE_A when an output
+    # backward cone depends on an unmodeled NumOp.UNKNOWN producer!
+    out_roots = list(fn.outputs) if fn.outputs else ([fn.nodes[-1].id] if fn.nodes else [])
+    out_cone: Set[str] = set()
+    stk = list(out_roots)
+    while stk:
+        cur = stk.pop()
+        if cur in out_cone or cur not in nmap:
+            continue
+        out_cone.add(cur)
+        nd = nmap[cur]
+        for aid in nd.args:
+            if aid not in out_cone:
+                stk.append(aid)
+        for pg in nd.path_preds:
+            if pg.pred_id not in out_cone:
+                stk.append(pg.pred_id)
+    unmodeled_in_out_cone = tuple(
+        n.id for n in fn.nodes if n.op == NumOp.UNKNOWN and n.id in out_cone
+    )
+
+    if hazards:
+        status = "SUSPECT_CONES_FOUND"
+    elif unmodeled_in_out_cone:
+        status = "UNMODELED_OPS_PRESENT"
+    else:
+        status = "SAFE_STAGE_A"
     return StageAResult(
         function_name=fn.name,
         backend=fn.backend,
@@ -1444,4 +1613,5 @@ def run_stage_a(
         hazards=tuple(hazards),
         suspicious_roots=roots,
         status=status,
+        unmodeled_nodes=unmodeled_in_out_cone,
     )

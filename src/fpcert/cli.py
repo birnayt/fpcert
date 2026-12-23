@@ -65,7 +65,7 @@ def _print_human(res: Dict[str, Any], cmd: str) -> None:
     if cmd == "scan-ir":
         fns = res.get("functions", [])
         suspects = sum(
-            1 for f in fns if f.get("stage_a", {}).get("status") == "SUSPECT_CONES_FOUND"
+            1 for f in fns if f.get("stage_a", {}).get("status") in ("SUSPECT_CONES_FOUND", "UNMODELED_OPS_PRESENT")
         )
         stage_a_ms = round(sum(float(f.get("stage_a", {}).get("elapsed_ms", 0.0)) for f in fns), 2)
         print(
@@ -347,7 +347,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                             "elapsed_ms": round(sa.elapsed_ms, 3),
                         }
                     )
-                    if sa.status == "SUSPECT_CONES_FOUND":
+                    if sa.status in ("SUSPECT_CONES_FOUND", "UNMODELED_OPS_PRESENT"):
                         p0_cnt = sum(
                             1 for h in sa.hazards if h.severity_hint == "P0_FINITE_NORMAL_INPUT"
                         )
