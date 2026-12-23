@@ -107,7 +107,7 @@ fpcert verify-ir: verdict=PATCH_VERIFIED_FIX
 
 ### 5. Optional: emit and independently verify a Lean 4 structural model certificate (`certify-ir`)
 
-For supported patterns, `certify-ir` combines the SMT result with Lean theorems about an extracted arithmetic model. The independent typechecker checks those theorems. Z3 and the translation from IR remain trusted. The zero-block dequantization theorem alone cannot distinguish the two payloads above. The standard CI job builds the Lean libraries. End-to-end nanoda checks are optional and can be skipped.
+For supported patterns, `certify-ir` combines the SMT result with Lean theorems about an extracted arithmetic model. The independent typechecker checks those theorems. Z3 and the translation from IR remain trusted. The zero-block dequantization theorem alone cannot distinguish the two payloads above. The [FP4 certification workflow](https://github.com/birnayt/fpcert/actions/workflows/certification.yml) requires five checks without skips and runs nanoda on a second runner. It exports a separate proof that an all-zero block produces the canonical byte `0x00` in the quantizer model. [Replay both exports or run the standalone RTX 5090 probe](verification/README.md).
 
 **Prerequisites for this step**
 1. Install [elan](https://github.com/leanprover/elan) and build the zero-Mathlib Lean 4 library (`lean/lean-toolchain` pins `leanprover/lean4:v4.34.1`, zero packages in `lean/lake-manifest.json`, builds in ~15 seconds):
@@ -115,7 +115,12 @@ For supported patterns, `certify-ir` combines the SMT result with Lean theorems 
    cd lean && lake build microscaling kernel_proofs && cd ..
    ```
    `fpcert` locates `lean/` via `$FPCERT_LEAN_ROOT`, then `<repo>/lean`, then `./lean`.
-2. Install [`lean4export`](https://github.com/leanprover/lean4export) built against `v4.34.1` and [`nanoda_bin`](https://github.com/ammkrn/nanoda_lib) (`cargo install --git https://github.com/ammkrn/nanoda_lib --bin nanoda_bin`) on `PATH`.
+2. With Rust installed via rustup, run the [pinned build](verification/tools.sh) from the repository root.
+   ```bash
+   tools=$(mktemp -d)
+   bash verification/tools.sh all "$tools"
+   export PATH="$tools/bin:$PATH" ELAN_TOOLCHAIN="$(cat lean/lean-toolchain)"
+   ```
 
 ```bash
 fpcert certify-ir examples/trtllm_fp4_converter/patched.ptx \

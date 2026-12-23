@@ -8,12 +8,32 @@ import subprocess
 import sys
 import tempfile
 
+
+def manifest(path):
+    entries = {}
+    for line in path.read_text().splitlines():
+        sha, name = line.split("  ", 1)
+        if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", name) or name in entries:
+            raise ValueError(f"Invalid manifest entry in {path.name}")
+        entries[name] = sha
+    return entries
+
+
 folder = Path(sys.argv[1]).resolve()
-for line in (folder / "SHA256SUMS").read_text().splitlines():
-    sha, name = line.split("  ", 1)
-    if Path(name).name != name or name in (".", ".."):
-        raise ValueError("Invalid manifest entry")
-    if hashlib.sha256((folder / name).read_bytes()).hexdigest() != sha:
+files = manifest(folder / "SHA256SUMS")
+expected = manifest(Path(__file__).with_name("expected.sha256"))
+if not {"model.ndjson", "payload.ndjson", "orig.ptx", "patched.ptx"} <= expected.keys():
+    raise ValueError("Missing proof or input pins")
+for name, sha in expected.items():
+    if files.get(name) != sha:
+        raise ValueError(f"Bundle differs from the checked-out reference for {name}")
+required = {"report.json", "differential.json", "ir_safety_certificate.json"}
+required.update(s + ext for s in ("model", "payload") for ext in (".axioms.txt", ".nanoda.json"))
+if not required <= files.keys():
+    raise ValueError("Incomplete manifest")
+for name, sha in files.items():
+    path = folder / name
+    if path.is_symlink() or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != sha:
         raise ValueError(f"Digest mismatch for {name}")
 
 # Fix checker options locally instead of accepting checker policy from the bundle.

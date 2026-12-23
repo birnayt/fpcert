@@ -816,8 +816,8 @@ def irGuardedInvScale (localScale : BitVec 8) : Q :=
   else if (0 : Q) < E4M3FN.decode localScale then Q.inv (E4M3FN.decode localScale)
   else (0 : Q)
 
-/-- Theorem 1: Any finite zero `E4M3FN` scale (`0x00` or `0x80`) triggers the safe zero guard,
-    preventing `rcp(0) = +Inf` -> `0 * Inf = NaN` -> Blackwell `E2M1 +6.0` silent corruption. -/
+/-- Theorem 1: Any finite zero `E4M3FN` scale (`0x00` or `0x80`) makes the
+    modeled guarded inverse zero. -/
 theorem ir_guarded_scale_zero_safe (b : BitVec 8)
     (hfin : E4M3FN.isNaN b = false)
     (hz : E4M3FN.decode b ≈ (0 : Q)) :
@@ -831,7 +831,7 @@ theorem ir_guarded_scale_zero_safe (b : BitVec 8)
   simp only [hnotpos, ↓reduceIte]
 
 /-- Theorem 2: All-zero 16-element NVFP4 block under any finite `E4M3FN` scale dequantizes
-    to exact zero (never silently saturating to `+6.0` / `0x7`). -/
+    to exact zero. A zero scale can mask a noncanonical payload in this observation. -/
 theorem ir_nvfp4_zero_block_no_silent_saturation
     (xs : Fin 16 → Q) (localScale : BitVec 8) (globalScale : Q)
     (hfin : E4M3FN.isNaN localScale = false)
