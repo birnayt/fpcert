@@ -212,7 +212,27 @@ class TestV310ProductionGapFixes(unittest.TestCase):
             self.assertEqual(vals["cvt_1"], 0.0)
             self.assertEqual(vals["cvt_3"], expected)
 
-    def test_gap07_and_gap08_maxnum_nan_swallow_and_scaled_floor_lean_cert(self):
+    def test_saturation_probe_is_only_a_hint(self):
+        # The maximum finite FP16 input misses this bug. The unrestricted
+        # query must still find x=0, where maxnum silently consumes 0/0.
+        fn = NumFunction(
+            name="zero_only", backend="triton", target_arch="sm_90",
+            nodes=(
+                NumNode(id="x", op=NumOp.INPUT, dtype=NumType.F16),
+                NumNode(id="one", op=NumOp.CONST, dtype=NumType.F16, const_val=1.0),
+                NumNode(id="q", op=NumOp.DIV, dtype=NumType.F16, args=("x", "x")),
+                NumNode(id="out", op=NumOp.MAX, dtype=NumType.F16, args=("q", "one")),
+            ),
+            inputs=("x",), outputs=("out",),
+        )
+        prop = "NO_SILENT_SATURATION_CORRUPTION"
+        hit = verify_property_smt(fn, prop)
+        self.assertEqual(hit.status, "SAT")
+        self.assertEqual(hit.witness_inputs["x"], 0.0)
+        safe = verify_property_smt(fn, prop, input_bounds={"x": (1.0, 2.0)})
+        self.assertEqual(safe.status, "UNSAT")
+
+    def test_gap07_maxnum_nan_swallow(self):
         orig_p = EXAMPLES_DIR / "vllm_silu_mul_quant" / "orig.ttir"
         pat_p = EXAMPLES_DIR / "vllm_silu_mul_quant" / "patched.ttir"
         self.assertTrue(orig_p.exists() and pat_p.exists(), "Expected vllm_silu_mul_quant example fixtures")
@@ -224,8 +244,10 @@ class TestV310ProductionGapFixes(unittest.TestCase):
         rp = verify_property_smt(fp, "NO_SILENT_SATURATION_CORRUPTION", timeout_ms=10000)
         self.assertEqual(ro.status, "SAT")
         self.assertEqual(rp.status, "UNSAT")
+        self.assertEqual(ro.observed_output, "-448.0")
+        self.assertEqual(ro.witness_hex, {"load_8": "0x7bff", "load_9": "0x7bff"})
 
-        # GAP-08: `max(|x|, 1e-10) * (1/448)` certifies end-to-end with Lean 4 + real nanoda_bin!
+    def test_gap08_scaled_floor_lean_cert(self):
         if find_nanoda_bin() is None and os.environ.get("FPCERT_REQUIRE_LEAN") != "1":
             self.skipTest("nanoda_bin not available")
         scaled_floor_ttir = """

@@ -3653,6 +3653,13 @@ def verify_property_smt(
         )
 
     probe_constraints: List[Any] = []
+    if property_name == "NO_SILENT_SATURATION_CORRUPTION":
+        # Probe the FP16 overflow corner before solving an unconstrained product.
+        # This is a SAT hint only. The original bounds stay in base_assertions,
+        # and a miss or a failed concrete replay always falls through.
+        for nid, (var, dt) in in_vars.items():
+            if dt == NumType.F16 and z3.is_fp(var) and nid not in (input_bounds or {}):
+                probe_constraints.append(var == z3.FPVal(format_max_finite(dt.value), var.sort()))
     if property_name == "NO_CATASTROPHIC_CANCELLATION":
         for nid, (var, dt) in in_vars.items():
             if dt.is_float and z3.is_fp(var) and nid not in (input_bounds or {}):
@@ -3695,14 +3702,24 @@ def verify_property_smt(
             )
 
     def _run_clause(extra_constraints: Sequence[Any], t_ms: int) -> Tuple[Any, Optional[z3.ModelRef]]:
-        sc = z3.Solver()
+        # Solvers in the default context share AST state across earlier queries.
+        # Isolate cross-lane saturation checks so the unrestricted bit-blast
+        # does not depend on allocation history from a single-lane probe.
+        isolate = bool(single_lane_probe) and property_name == "NO_SILENT_SATURATION_CORRUPTION"
+        ctx = z3.Context() if isolate else None
+        sc = z3.Solver(ctx=ctx)
         sc.set("timeout", int(t_ms))
         sc.set("random_seed", 42)
-        sc.add(*base_assertions)
-        for c in extra_constraints:
-            sc.add(c)
+        constraints = [*base_assertions, *extra_constraints]
+        if ctx is not None:
+            constraints = [c.translate(ctx) for c in constraints]
+        sc.add(*constraints)
         r = sc.check()
-        return r, (sc.model() if r == z3.sat else None)
+        if r != z3.sat:
+            return r, None
+        model = sc.model()
+        # Concrete replay and CEGAR blocking use the original input symbols.
+        return r, model.translate(solver.ctx) if ctx is not None else model
 
     def _model_blocking_clause(model: z3.ModelRef) -> Optional[Any]:
         diffs: List[Any] = []

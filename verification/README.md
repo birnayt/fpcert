@@ -48,7 +48,7 @@ python verification/build.py . "$tmp/evidence"
 python verification/replay.py "$tmp/evidence"
 ```
 
-The build checks source and NumIR identity, audits theorem dependencies, and requires the checker to reject both exports when the allowed axiom list is emptied. The [CI job](../.github/workflows/certification.yml) also requires five tests with no skips, including rejection of unsafe IR and a proof containing `sorry`.
+The build checks source and NumIR identity, audits theorem dependencies, and requires the checker to reject both exports when the allowed axiom list is emptied. The [CI job](../.github/workflows/certification.yml) also requires six tests with no skips, including rejection of unsafe IR and a proof containing `sorry`.
 
 ## Repeat the hardware probe
 

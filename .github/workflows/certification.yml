@@ -38,11 +38,11 @@ jobs:
       - name: Require actual verification and rejection of unsafe IR and sorry
         run: |
           python -m pytest -v tests/test_lean_cert_and_cli.py tests/test_production_gap_fixes.py \
-            -k 'test_auto_cert_1 or test_auto_cert_3 or test_negative_control_mutated or test_cli_v3 or test_gap07' --junitxml="$RUNNER_TEMP/strict.xml"
+            -k 'test_auto_cert_1 or test_auto_cert_3 or test_negative_control_mutated or test_cli_v3 or test_gap07 or test_gap08' --junitxml="$RUNNER_TEMP/strict.xml"
           python - <<'PY'
           import os, xml.etree.ElementTree as ET
           suite = ET.parse(os.environ["RUNNER_TEMP"] + "/strict.xml")
-          if len(suite.findall(".//testcase")) < 5 or suite.findall(".//skipped"):
+          if len(suite.findall(".//testcase")) < 6 or suite.findall(".//skipped"):
               raise RuntimeError("Missing or skipped certification controls")
           PY
       - name: Generate the two independently replayable exports
