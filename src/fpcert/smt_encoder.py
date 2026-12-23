@@ -3883,6 +3883,40 @@ def verify_property_smt(
             details=det_unm,
         )
 
+    # Defense-in-depth vacuous PathGuard check: before claiming UNSAT, verify every non-trivial
+    # path guard protecting a goal clause is satisfiable under `base_assertions`.
+    if not any_unknown:
+        checked_guards: Set[int] = set()
+        for tid, _ in goal_clauses:
+            ge = guard_exprs.get(tid)
+            if ge is None or z3.is_true(ge):
+                continue
+            ge_key = ge.get_id()
+            if ge_key in checked_guards:
+                continue
+            checked_guards.add(ge_key)
+            sc_g = z3.Solver()
+            sc_g.set("timeout", min(timeout_ms, 1500))
+            sc_g.set("random_seed", 42)
+            sc_g.add(*base_assertions, ge)
+            if sc_g.check() == z3.unsat:
+                det_vg: Dict[str, Any] = {
+                    "reason": "vacuous_path_guard",
+                    "vacuous_target": tid,
+                    "scope": scope_note,
+                    "allow_raw_bit_nan": allow_raw_bit_nan,
+                }
+                if inferred_applied_final:
+                    det_vg["inferred_finite_bit_loads"] = inferred_applied_final
+                return SMTCheckResult(
+                    property_name=property_name,
+                    function_name=fn.name,
+                    status="UNKNOWN",
+                    elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+                    severity="P2_CALLER_CONTRACT_VIOLATION",
+                    details=det_vg,
+                )
+
     final_det: Dict[str, Any] = {
         "scope": scope_note,
         "allow_raw_bit_nan": allow_raw_bit_nan,

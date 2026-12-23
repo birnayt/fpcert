@@ -247,20 +247,26 @@ def _parse_single_ttir_function(
     def resolve(ssa_name: str, default_dt: NumType, lineno: int) -> str:
         if ssa_name in ssa_map:
             return ssa_map[ssa_name]
-        nid = fresh_id("in")
+        # Fail-closed: unresolved SSA references NEVER become finite INPUTs!
+        uid = fresh_id("unk")
         add_node(NumNode(
-            id=nid, op=NumOp.INPUT, dtype=default_dt,
-            block="entry", source_line=lineno, raw_inst=f"implicit_input({ssa_name})",
+            id=uid, op=NumOp.UNKNOWN, dtype=default_dt,
+            block="entry", source_line=lineno, raw_inst=f"unresolved_ssa({ssa_name})",
         ))
-        ssa_map[ssa_name] = nid
-        inputs.append(nid)
-        return nid
+        ssa_map[ssa_name] = uid
+        return uid
 
-    # Track `scf.if` guard stack: list of (brace_depth_at_if, PathGuard)
-    guard_stack: List[Tuple[int, PathGuard]] = []
+    # Track `scf.if` scopes: each entry holds
+    # {"depth": int, "guard": PathGuard | None, "cond_id": str | None, "dsts": List[str],
+    #  "types": List[NumType], "in_else": bool, "then_yields": List[str] | None,
+    #  "else_yields": List[str] | None, "lineno": int}
+    if_stack: List[dict] = []
     # Track `scf.for` loop scopes: list of (brace_depth_at_for, dst_names, res_types, init_ids)
     loop_stack: List[Tuple[int, List[str], List[NumType], List[str]]] = []
     brace_depth = 0
+
+    def _active_guards() -> Tuple[PathGuard, ...]:
+        return tuple(e["guard"] for e in if_stack if e["guard"] is not None)
 
     i = 0
     n_lines = len(body_lines)
@@ -271,13 +277,30 @@ def _parse_single_ttir_function(
             i += 1
             continue
 
-        # Handle `scf.yield %v0, %v1 : t0, t1` directly belonging to an `scf.for`
+        # Handle `scf.yield %v0, %v1 : t0, t1` belonging to innermost enclosing `scf.if` or `scf.for`
         if stripped.startswith("scf.yield"):
-            if loop_stack and (not guard_stack or loop_stack[-1][0] > guard_stack[-1][0]):
+            inner_if_depth = if_stack[-1]["depth"] if if_stack else -1
+            inner_loop_depth = loop_stack[-1][0] if loop_stack else -1
+            yield_body = stripped.split(":", 1)[0]
+            y_refs = _RE_SSA_REF.findall(yield_body)
+            if inner_if_depth > inner_loop_depth and if_stack:
+                top_if = if_stack[-1]
+                if top_if["dsts"]:
+                    resolved_y = [
+                        resolve(
+                            y_refs[idx],
+                            top_if["types"][idx] if idx < len(top_if["types"]) else NumType.F32,
+                            lineno,
+                        )
+                        for idx in range(min(len(top_if["dsts"]), len(y_refs)))
+                    ]
+                    if top_if["in_else"]:
+                        top_if["else_yields"] = resolved_y
+                    else:
+                        top_if["then_yields"] = resolved_y
+            elif loop_stack and inner_loop_depth >= inner_if_depth:
                 _, loop_dsts, loop_types, _ = loop_stack[-1]
                 if loop_dsts:
-                    yield_body = stripped.split(":", 1)[0]
-                    y_refs = _RE_SSA_REF.findall(yield_body)
                     for idx, dst_ssa in enumerate(loop_dsts):
                         if idx < len(y_refs):
                             dt_k = loop_types[idx] if idx < len(loop_types) else NumType.F32
@@ -286,7 +309,7 @@ def _parse_single_ttir_function(
             i += 1
             continue
 
-        # Handle `scf.for` (bare or multi-result `%s_4:2 = scf.for ... iter_args(...) -> (...)`)
+        # Handle `scf.for` (bare or multi-result `%s_4:2 = scf.for %iv = ... iter_args(...) -> (...)`)
         if stripped.startswith("scf.for ") or "= scf.for " in stripped:
             loop_dsts: List[str] = []
             rhs_for = stripped
@@ -294,6 +317,18 @@ def _parse_single_ttir_function(
             if mfor:
                 loop_dsts = _expand_ssa_defs(mfor.group(1))
                 rhs_for = mfor.group(2).strip()
+            # Bind induction variable (`scf.for %iv = ...`) as an integer INPUT
+            m_iv = re.match(r"scf\.for\s+(%[A-Za-z0-9_$.]+)\s*=", rhs_for)
+            if m_iv:
+                iv_ssa = m_iv.group(1)
+                iv_dt = NumType.I64 if ": i64" in rhs_for else NumType.I32
+                iv_id = fresh_id("loop_iv")
+                add_node(NumNode(
+                    id=iv_id, op=NumOp.INPUT, dtype=iv_dt,
+                    block="loop", source_line=lineno, raw_inst=f"loop_iv({iv_ssa})",
+                ))
+                ssa_map[iv_ssa] = iv_id
+                inputs.append(iv_id)
             res_types = _extract_result_types(rhs_for, max(len(loop_dsts), 1))
             init_ids: List[str] = []
             m_iter = _RE_SCF_ITER_ARGS.search(rhs_for)
@@ -315,7 +350,7 @@ def _parse_single_ttir_function(
                         phi_id = fresh_id("phi")
                         add_node(NumNode(
                             id=phi_id, op=NumOp.PHI, dtype=dt_k, args=(init_id, carry_id),
-                            path_preds=tuple(g for _, g in guard_stack),
+                            path_preds=_active_guards(),
                             source_line=lineno, raw_inst=f"iter_arg({arg_ssa} = {init_ssa})",
                         ))
                         ssa_map[arg_ssa] = phi_id
@@ -324,20 +359,43 @@ def _parse_single_ttir_function(
             i += 1
             continue
 
-        # Handle `scf.if %cond` and `} else {`
-        if "scf.if " in stripped:
-            m_cond = _RE_SSA_REF.search(stripped.split("scf.if", 1)[1])
+        # Handle `scf.if %cond` (bare OR value-returning `%res = scf.if %cond -> (ty) { ... }`)
+        if stripped.startswith("scf.if ") or "= scf.if " in stripped:
+            if_dsts: List[str] = []
+            rhs_if = stripped
+            mif = _RE_SSA_DEF.match(stripped)
+            if mif:
+                if_dsts = _expand_ssa_defs(mif.group(1))
+                rhs_if = mif.group(2).strip()
+            if_types = _extract_result_types(rhs_if, max(len(if_dsts), 1)) if if_dsts else []
+            m_cond = _RE_SSA_REF.search(rhs_if.split("scf.if", 1)[1])
+            cid: Optional[str] = None
+            guard_obj: Optional[PathGuard] = None
             if m_cond:
                 cid = resolve(m_cond.group(0), NumType.I1, lineno)
-                guard_stack.append((brace_depth, PathGuard(pred_id=cid, expected_truth=True)))
+                guard_obj = PathGuard(pred_id=cid, expected_truth=True)
+            if_stack.append({
+                "depth": brace_depth,
+                "guard": guard_obj,
+                "cond_id": cid,
+                "dsts": if_dsts,
+                "types": if_types,
+                "in_else": False,
+                "then_yields": None,
+                "else_yields": None,
+                "lineno": lineno,
+            })
             brace_depth += stripped.count("{") - stripped.count("}")
             i += 1
             continue
 
         if stripped.startswith("} else {") or stripped.startswith("} else"):
-            if guard_stack:
-                d_if, g_if = guard_stack.pop()
-                guard_stack.append((d_if, PathGuard(pred_id=g_if.pred_id, expected_truth=(not g_if.expected_truth))))
+            if if_stack:
+                top_if = if_stack[-1]
+                top_if["in_else"] = True
+                if top_if["guard"] is not None:
+                    g_if = top_if["guard"]
+                    top_if["guard"] = PathGuard(pred_id=g_if.pred_id, expected_truth=(not g_if.expected_truth))
             brace_depth += stripped.count("{") - stripped.count("}")
             i += 1
             continue
@@ -345,25 +403,58 @@ def _parse_single_ttir_function(
         # Pop expired scf.if guards and scf.for scopes on closing brace
         if stripped.startswith("}"):
             brace_depth += stripped.count("{") - stripped.count("}")
-            while guard_stack and brace_depth <= guard_stack[-1][0]:
-                guard_stack.pop()
+            while if_stack and brace_depth <= if_stack[-1]["depth"]:
+                closed_if = if_stack.pop()
+                outer_preds = _active_guards()
+                for idx, dst_ssa in enumerate(closed_if["dsts"]):
+                    dt_k = closed_if["types"][idx] if idx < len(closed_if["types"]) else NumType.F32
+                    ty = closed_if["then_yields"]
+                    ey = closed_if["else_yields"]
+                    if ty is not None and ey is not None and idx < len(ty) and idx < len(ey):
+                        # Preserve exact branch condition when available; fall back to PHI otherwise
+                        if closed_if["cond_id"] is not None:
+                            sid = fresh_id("if_sel")
+                            add_node(NumNode(
+                                id=sid, op=NumOp.SELECT, dtype=dt_k,
+                                args=(closed_if["cond_id"], ty[idx], ey[idx]),
+                                path_preds=outer_preds, source_line=lineno,
+                                raw_inst=f"scf_if_select({dst_ssa})",
+                            ))
+                            ssa_map[dst_ssa] = sid
+                        else:
+                            pid = fresh_id("if_phi")
+                            add_node(NumNode(
+                                id=pid, op=NumOp.PHI, dtype=dt_k,
+                                args=(ty[idx], ey[idx]),
+                                path_preds=outer_preds, source_line=lineno,
+                                raw_inst=f"scf_if_phi({dst_ssa})",
+                            ))
+                            ssa_map[dst_ssa] = pid
+                    else:
+                        # Missing else branch or yield -> fail-closed UNKNOWN (never finite INPUT!)
+                        uid = fresh_id("unk_if")
+                        add_node(NumNode(
+                            id=uid, op=NumOp.UNKNOWN, dtype=dt_k,
+                            path_preds=outer_preds, source_line=lineno,
+                            raw_inst=f"scf_if_incomplete({dst_ssa})",
+                        ))
+                        ssa_map[dst_ssa] = uid
             while loop_stack and brace_depth <= loop_stack[-1][0]:
                 _, loop_dsts, res_types, _ = loop_stack.pop()
-                # Fallback distinct INPUTs only if scf.yield did not bind the loop results
+                # Fail-closed fallback if scf.yield did not bind the loop results
                 for idx, dst_ssa in enumerate(loop_dsts):
                     if dst_ssa not in ssa_map:
                         dt_k = res_types[idx] if idx < len(res_types) else NumType.F32
-                        fid = fresh_id("for_res")
+                        uid = fresh_id("unk_for")
                         add_node(NumNode(
-                            id=fid, op=NumOp.INPUT, dtype=dt_k,
-                            block="loop_exit", source_line=lineno, raw_inst=f"scf_for_result({dst_ssa})",
+                            id=uid, op=NumOp.UNKNOWN, dtype=dt_k,
+                            block="loop_exit", source_line=lineno, raw_inst=f"scf_for_unbound({dst_ssa})",
                         ))
-                        ssa_map[dst_ssa] = fid
-                        inputs.append(fid)
+                        ssa_map[dst_ssa] = uid
             i += 1
             continue
 
-        cur_preds = tuple(g for _, g in guard_stack)
+        cur_preds = _active_guards()
 
         # Handle `tt.store` (no SSA destination)
         if stripped.startswith("tt.store "):
@@ -445,6 +536,27 @@ def _parse_single_ttir_function(
             ))
             ssa_map[dst] = nid
             inputs.append(nid)
+            i += 1
+            continue
+
+        # `tt.get_program_id` / `tt.get_num_programs` -> legitimate integer grid index INPUT
+        if rhs.startswith(("tt.get_program_id", "tt.get_num_programs")):
+            nid = fresh_id("pid")
+            add_node(NumNode(
+                id=nid, op=NumOp.INPUT, dtype=dt if dt.is_int else NumType.I32,
+                flags=flags, path_preds=cur_preds, source_line=lineno, raw_inst=stripped,
+            ))
+            ssa_map[dst] = nid
+            inputs.append(nid)
+            i += 1
+            continue
+
+        # `tt.addptr` / `tt.make_tensor_ptr` / `tt.advance` -> pure pointer arithmetic:
+        # alias to the base pointer without allocating a NumNode (preserves stable load_* IDs).
+        if rhs.startswith(("tt.addptr ", "tt.make_tensor_ptr ", "tt.advance ")):
+            ptr_refs = _RE_SSA_REF.findall(rhs)
+            if ptr_refs and ptr_refs[0] in ssa_map:
+                ssa_map[dst] = ssa_map[ptr_refs[0]]
             i += 1
             continue
 
@@ -714,6 +826,17 @@ def _parse_single_ttir_function(
             i += 1
             continue
 
+        # Fail-closed fallback: any unhandled op with an SSA destination (e.g. `arith.remf`, `tt.dot`,
+        # `math.powf`) MUST bind every destination SSA to NumOp.UNKNOWN so downstream uses never become finite INPUTs!
+        res_dts = _extract_result_types(rhs, len(dst_names)) if len(dst_names) > 1 else [dt]
+        for idx_u, dst_u in enumerate(dst_names):
+            dt_u = res_dts[idx_u] if idx_u < len(res_dts) else dt
+            nid = fresh_id("unk")
+            add_node(NumNode(
+                id=nid, op=NumOp.UNKNOWN, dtype=dt_u,
+                flags=flags, path_preds=cur_preds, source_line=lineno, raw_inst=stripped,
+            ))
+            ssa_map[dst_u] = nid
         brace_depth += stripped.count("{") - stripped.count("}")
         i += 1
 

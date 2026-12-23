@@ -38,6 +38,14 @@ _RE_INT_LIT = re.compile(r"^-?(?:0x[0-9a-fA-F]+|\d+)[uU]?$")
 _RE_FLOAT_LIT = re.compile(r"^-?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$")
 _RE_REG_DECL = re.compile(r"^\s*\.reg\s+\.([a-z0-9]+)\s+%([A-Za-z0-9_$]+)<(\d+)>")
 _RE_REG_NAME = re.compile(r"^%[A-Za-z0-9_$.]+$")
+_PTX_SPECIAL_REG_RE = re.compile(
+    r"^%(?:tid|ntid|ctaid|nctaid|laneid|warpid|nwarpid|smid|nsmid|gridid|"
+    r"lanemask_(?:eq|le|lt|ge|gt)|clock|clock_hi|clock64|"
+    r"globaltimer|globaltimer_lo|globaltimer_hi|"
+    r"pm\d+(?:_64)?|envreg\d+|dynamic_smem_size|total_smem_size|aggr_smem_size|"
+    r"clusterid|nclusterid|cluster_ctaid|cluster_nctaid|cluster_ctarank|cluster_nctarank|"
+    r"is_explicit_cluster|current_graph_exec|reserved_smem_offset_\w+)(?:\.[xyzw])?$"
+)
 
 
 def _strip_comments(text: str) -> List[Tuple[int, str]]:
@@ -353,12 +361,11 @@ def _parse_single_ptx_function(
     outputs: List[str] = []
     cur_block = "entry"
 
-    # Track branch guards: target_label -> list of PathGuards leading into it
-    # For simple diamond/early-exit guards `@%p bra L_skip`, the fallthrough block
-    # gets the negated guard `(!%p)` until `L_skip` is reached.
-    active_guards: List[PathGuard] = []
-    label_exit_guards: Dict[str, List[PathGuard]] = {}
-    label_entry_guards: Dict[str, List[PathGuard]] = {}
+    # Track branch guards with their dominance interval `(guard, push_idx, target_idx)`.
+    # Only strictly forward `@%p bra TARGET` branches push a fallthrough guard `(!%p)`,
+    # and guards are invalidated on unconditional branches or when entering a label with
+    # an incoming edge from outside `(push_idx, target_idx)`.
+    active_guard_spans: List[Tuple[PathGuard, int, int]] = []
 
     node_by_id: Dict[str, NumNode] = {}
 
@@ -441,19 +448,27 @@ def _parse_single_ptx_function(
                 source_line=lineno, raw_inst=t,
             ))
             return cid
-        # Unseen register -> create INPUT node
+        # Unseen register/operand: ONLY PTX hardware special registers are known inputs;
+        # any other unresolved register or token fails closed to NumOp.UNKNOWN (never finite INPUT).
         in_dt = _reg_base_type(t, reg_types) if _RE_REG_NAME.match(t) else expected_dtype
         if expected_dtype.is_float and in_dt in (NumType.I16, NumType.I32, NumType.I64):
-            # Keep float if register is used as float (e.g. %r holding packed fp16/bf16 or %f)
             if t.startswith("%f"):
                 in_dt = expected_dtype
-        iid = fresh_id(t.lstrip("%").replace(".", "_"))
-        add_node(NumNode(
-            id=iid, op=NumOp.INPUT, dtype=in_dt,
-            block="entry", source_line=lineno, raw_inst=f"input({t})",
-        ))
-        ssa_env[t] = iid
-        inputs.append(iid)
+        if _PTX_SPECIAL_REG_RE.match(t):
+            iid = fresh_id(t.lstrip("%").replace(".", "_"))
+            add_node(NumNode(
+                id=iid, op=NumOp.INPUT, dtype=in_dt,
+                block="entry", source_line=lineno, raw_inst=f"input({t})",
+            ))
+            ssa_env[t] = iid
+            inputs.append(iid)
+        else:
+            iid = fresh_id("unk_reg_" + t.lstrip("%").replace(".", "_"))
+            add_node(NumNode(
+                id=iid, op=NumOp.UNKNOWN, dtype=in_dt,
+                block=cur_block, source_line=lineno, raw_inst=f"unresolved({t})",
+            ))
+            ssa_env[t] = iid
         if negate_pred:
             not_id = fresh_id("not")
             add_node(NumNode(
@@ -534,6 +549,74 @@ def _parse_single_ptx_function(
     )
     _RE_IDENT_TOKEN = re.compile(r"(?<![A-Za-z0-9_$.])%?([A-Za-z_$.][A-Za-z0-9_$.]*)(?:<\d+>|\[[^\]]*\])?")
     split_stmts = _split_ptx_statements(body_lines)
+    # Pre-scan labels, branch targets, and internal memory stores (`st.shared` / `st.local`).
+    label_pos: Dict[str, int] = {}
+    label_in_sources: Dict[str, List[int]] = {}
+    has_st_shared = False
+    has_st_local = False
+    for s_idx, (_ln, _st) in enumerate(split_stmts):
+        ml_pre = _RE_LABEL.match(_st)
+        if ml_pre:
+            label_pos[ml_pre.group(1)] = s_idx
+            continue
+        _st_clean = _st.rstrip(";").strip()
+        if not _st_clean or _st_clean.startswith((".", "{", "}")):
+            continue
+        _mp_pre = _RE_PRED_PREFIX.match(_st_clean)
+        _body_pre = _mp_pre.group(3).strip() if _mp_pre else _st_clean
+        _parts_pre = _body_pre.split(None, 1)
+        if not _parts_pre:
+            continue
+        _toks_pre = _parts_pre[0].split(".")
+        _bop_pre = _toks_pre[0].lower()
+        _mods_pre = {m.lower() for m in _toks_pre[1:]}
+        if _bop_pre == "bra" and len(_parts_pre) > 1:
+            _ops_pre = _split_operands(_parts_pre[1].strip())
+            if _ops_pre:
+                label_in_sources.setdefault(_ops_pre[0].strip(), []).append(s_idx)
+        elif _bop_pre == "st":
+            if "shared" in _mods_pre:
+                has_st_shared = True
+            if "local" in _mods_pre:
+                has_st_local = True
+
+    # Track exact intra-block internal memory forwarding for `st.shared`/`ld.shared` and `st.local`/`ld.local`.
+    shared_mem: Dict[Tuple[str, int], Tuple[str, NumType]] = {}
+    local_mem: Dict[Tuple[str, int], Tuple[str, NumType]] = {}
+
+    def _invalidate_mem_base(dst_tok: str) -> None:
+        s = dst_tok.strip()
+        regs = [x.strip() for x in s[1:-1].split(",")] if (s.startswith("{") and s.endswith("}")) else [s]
+        for r0 in regs:
+            for sub in r0.split("|"):
+                r = sub.strip()
+                if not r:
+                    continue
+                for k in [k for k in shared_mem if k[0] == r]:
+                    shared_mem.pop(k, None)
+                for k in [k for k in local_mem if k[0] == r]:
+                    local_mem.pop(k, None)
+
+    def _store_internal_mem(
+        mem_map: Dict[Tuple[str, int], Tuple[str, NumType]],
+        addr_tok: str,
+        val_id: str,
+        val_dt: NumType,
+        predicated: bool,
+    ) -> None:
+        if predicated:
+            mem_map.clear()
+            return
+        parsed = _parse_mem_addr(addr_tok)
+        if parsed is None:
+            mem_map.clear()
+            return
+        base_tok, imm_off = parsed
+        # Conservatively drop entries with a different base pointer that could alias.
+        for k in [k for k in mem_map if k[0] != base_tok]:
+            mem_map.pop(k, None)
+        mem_map[(base_tok, imm_off)] = (val_id, val_dt)
+
     # Blocker A + C(b) (fail-closed, scope-insensitive): remove ANY entry parameter name that is redeclared
     # anywhere in the function body by `.reg`, `.param`, `.local`, `.shared`, `.const`, `.global`, or `.callprototype`!
     if entry_param_map:
@@ -547,10 +630,12 @@ def _parse_single_ptx_function(
         for sname in shadowed_names:
             entry_param_map.pop(sname, None)
 
-    for lineno, raw_line in split_stmts:
+    for stmt_idx, (lineno, raw_line) in enumerate(split_stmts):
         # Scope delimiters `{` / `}` (Blocker C(c): fail closed on any statement starting with `{` or `}`):
         if raw_line.startswith(("{", "}")):
             reg_prov.clear()
+            shared_mem.clear()
+            local_mem.clear()
             continue
 
         # Handle register declarations (both vector `.reg .u64 %rd<4>` and scalar `.reg .u64 %rd1`)
@@ -577,21 +662,20 @@ def _parse_single_ptx_function(
         if raw_line.startswith("."):
             continue
 
-        # Labels update basic block, clear/apply branch guards, and conservatively clear reg_prov
-        # (PTX is non-SSA; any branch target / loop header may redefine registers along another path).
+        # Labels update basic block, drop expired/non-dominating branch guards, and clear reg_prov / internal mem.
         mlab = _RE_LABEL.match(raw_line)
         if mlab:
             lbl = mlab.group(1)
             cur_block = lbl
             reg_prov.clear()
-            # Clear fallthrough guards whose skip-target is this label
-            if lbl in label_exit_guards:
-                to_rm = set(label_exit_guards.pop(lbl))
-                active_guards = [g for g in active_guards if g not in to_rm]
-            if lbl in label_entry_guards:
-                for g in label_entry_guards.pop(lbl):
-                    if g not in active_guards:
-                        active_guards.append(g)
+            shared_mem.clear()
+            local_mem.clear()
+            in_srcs = label_in_sources.get(lbl, ())
+            active_guard_spans = [
+                (g, p_idx, t_idx)
+                for (g, p_idx, t_idx) in active_guard_spans
+                if stmt_idx < t_idx and all(p_idx < src < t_idx for src in in_srcs)
+            ]
             continue
 
         # Strip trailing semicolon
@@ -665,31 +749,80 @@ def _parse_single_ptx_function(
                         psym, poff = reg_prov[s2]
                         new_dst_prov = (psym, poff + i1)
             _kill_reg_prov(dst_tok)
+            _invalidate_mem_base(dst_tok)
             if new_dst_prov is not None:
                 reg_prov[dst_tok] = new_dst_prov
 
-        # Handle predicated branch: `@%p bra TARGET` -> fallthrough has `!%p` until TARGET!
+        # Handle branch: only strictly forward predicated `@%p bra TARGET` pushes a fallthrough guard;
+        # unconditional `bra` clears active guards (subsequent code until next label is unreachable).
         if base_op == "bra":
             if inst_guard is not None and operands:
                 target_lbl = operands[0].strip()
-                fallthrough_guard = PathGuard(
-                    pred_id=inst_guard.pred_id,
-                    expected_truth=(not inst_guard.expected_truth),
-                )
-                active_guards.append(fallthrough_guard)
-                label_exit_guards.setdefault(target_lbl, []).append(fallthrough_guard)
+                target_idx = label_pos.get(target_lbl)
+                if target_idx is not None and target_idx > stmt_idx:
+                    fallthrough_guard = PathGuard(
+                        pred_id=inst_guard.pred_id,
+                        expected_truth=(not inst_guard.expected_truth),
+                    )
+                    active_guard_spans.append((fallthrough_guard, stmt_idx, target_idx))
+            else:
+                active_guard_spans.clear()
             continue
 
         if base_op in ("ret", "exit", "bar", "barrier", "membar", "fence", "prefetch", "nop"):
+            if base_op in ("ret", "exit"):
+                active_guard_spans.clear()
+            if base_op in ("bar", "barrier", "membar", "fence"):
+                shared_mem.clear()
+                local_mem.clear()
             continue
 
+        active_guards = [g for (g, _p, _t) in active_guard_spans]
         cur_preds = tuple(active_guards + ([inst_guard] if inst_guard else []))
 
-        # Memory load: `ld.global.f32 %f1, [%rd1]` -> fresh LOAD node (data input)
+        # Memory load: `ld.global.f32 %f1, [%rd1]` -> fresh LOAD node (data input).
+        # Internal memory (`ld.shared` / `ld.local` when `st.shared` / `st.local` exists in the function):
+        # forward exact intra-block stores directly, else fail closed to NumOp.UNKNOWN (never finite LOAD!).
         if base_op == "ld":
             if len(operands) >= 1:
                 dst = operands[0]
                 dt = _ptx_type_to_numtype(mods, NumType.F32)
+                ld_space = next((m.lower() for m in mods if m.lower() in _PTX_MEM_SPACES), "generic")
+                is_internal_ld = (ld_space == "shared" and has_st_shared) or (ld_space == "local" and has_st_local)
+                if is_internal_ld:
+                    mem_map = shared_mem if ld_space == "shared" else local_mem
+                    parsed_ld_addr = _parse_mem_addr(operands[1]) if len(operands) >= 2 else None
+                    if not (dst.startswith("{") and dst.endswith("}")) and parsed_ld_addr is not None and parsed_ld_addr in mem_map:
+                        stored_id, stored_dt = mem_map[parsed_ld_addr]
+                        if stored_dt == dt:
+                            bind_reg(dst, stored_id)
+                        elif stored_dt.bitwidth == dt.bitwidth:
+                            bc_id = fresh_id("bitcast")
+                            add_node(NumNode(
+                                id=bc_id, op=NumOp.BITCAST, dtype=dt, args=(stored_id,),
+                                flags=flags, path_preds=cur_preds, block=cur_block,
+                                source_line=lineno, raw_inst=raw_line, target_dtype=dt,
+                            ))
+                            bind_reg(dst, bc_id)
+                        else:
+                            unk_id = fresh_id(f"unk_ld_{ld_space}")
+                            add_node(NumNode(
+                                id=unk_id, op=NumOp.UNKNOWN, dtype=dt, args=(stored_id,),
+                                flags=flags, path_preds=cur_preds, block=cur_block,
+                                source_line=lineno, raw_inst=raw_line,
+                            ))
+                            bind_reg(dst, unk_id)
+                    else:
+                        targets_ld = [x.strip() for x in dst[1:-1].split(",") if x.strip()] if (dst.startswith("{") and dst.endswith("}")) else [dst]
+                        for sub in targets_ld:
+                            unk_id = fresh_id(f"unk_ld_{ld_space}")
+                            add_node(NumNode(
+                                id=unk_id, op=NumOp.UNKNOWN, dtype=dt,
+                                flags=flags, path_preds=cur_preds, block=cur_block,
+                                source_line=lineno, raw_inst=raw_line,
+                            ))
+                            bind_reg(sub, unk_id)
+                    continue
                 if dst.startswith("{") and dst.endswith("}"):
                     for lane_idx, sub in enumerate([x.strip() for x in dst[1:-1].split(",") if x.strip()]):
                         nid = fresh_id("ld")
@@ -725,6 +858,7 @@ def _parse_single_ptx_function(
         if base_op == "st":
             if len(operands) >= 2:
                 is_raw_bits = any(m.lower() in ("b8", "b16", "b32", "b64") for m in mods)
+                st_space = next((m.lower() for m in mods if m.lower() in _PTX_MEM_SPACES), "generic")
                 dt = _ptx_type_to_numtype(mods, NumType.F32)
                 val_tok = operands[1].strip()
                 if val_tok.startswith("{") and val_tok.endswith("}"):
@@ -732,8 +866,27 @@ def _parse_single_ptx_function(
                 else:
                     val_elems = [val_tok]
                 _std_floats = (NumType.F16, NumType.BF16, NumType.F32, NumType.F64)
+                resolved_st_vals: List[Tuple[str, NumType]] = []
                 for elem_tok in val_elems:
                     val_id = resolve_operand(elem_tok, dt, lineno, coerce_bits=(dt.is_float and not is_raw_bits))
+                    val_node = node_by_id.get(val_id)
+                    eff_dt = (
+                        val_node.dtype
+                        if (is_raw_bits and val_node is not None and val_node.dtype in _std_floats)
+                        else dt
+                    )
+                    resolved_st_vals.append((val_id, eff_dt))
+                if st_space in ("shared", "local"):
+                    mem_map = shared_mem if st_space == "shared" else local_mem
+                    if len(resolved_st_vals) == 1:
+                        _store_internal_mem(
+                            mem_map, operands[0], resolved_st_vals[0][0], resolved_st_vals[0][1],
+                            predicated=(inst_guard is not None),
+                        )
+                    else:
+                        mem_map.clear()
+                    continue
+                for val_id, st_dt in resolved_st_vals:
                     val_node = node_by_id.get(val_id)
                     if is_raw_bits and val_node is not None and val_node.op == NumOp.BITCAST and len(val_node.args) > 1:
                         # Raw bit store of a packed register (e.g. `mov.b32 %r, {%h1, %h2}; st.v4.b32`):
@@ -759,11 +912,6 @@ def _parse_single_ptx_function(
                             ))
                             outputs.append(nid)
                     else:
-                        st_dt = (
-                            val_node.dtype
-                            if (is_raw_bits and val_node is not None and val_node.dtype in _std_floats)
-                            else dt
-                        )
                         nid = fresh_id("st")
                         add_node(NumNode(
                             id=nid, op=NumOp.STORE, dtype=st_dt, args=(val_id,),
@@ -1329,6 +1477,55 @@ def _parse_single_ptx_function(
                 source_line=lineno, raw_inst=raw_line,
             ))
             bind_reg(dst, nid)
+            continue
+
+        # Fail-closed fallback: any unhandled instruction that writes destination register(s)
+        # binds them to NumOp.UNKNOWN (never silently skipped or turned into finite INPUT).
+        if base_op == "call":
+            shared_mem.clear()
+            local_mem.clear()
+            m_ret = re.match(r"^\(\s*([^)]+)\s*\)\s*,", ops_str)
+            if m_ret:
+                for rtok in [x.strip() for x in m_ret.group(1).split(",") if x.strip()]:
+                    if rtok.startswith("%"):
+                        rdt = _reg_base_type(rtok, reg_types)
+                        uid = fresh_id("unk_call")
+                        add_node(NumNode(
+                            id=uid, op=NumOp.UNKNOWN, dtype=rdt,
+                            flags=flags, path_preds=cur_preds, block=cur_block,
+                            source_line=lineno, raw_inst=raw_line,
+                        ))
+                        bind_reg(rtok, uid)
+            continue
+
+        if base_op not in ("st", "bra", "ret", "exit", "bar", "barrier", "membar", "fence", "prefetch", "nop", "call", "trap", "brkpt", "pmevent", "cp", "red", "discard", "elect") and operands:
+            dst_tok = operands[0].strip()
+            src_arg_ids = tuple(dict.fromkeys(
+                ssa_env[r]
+                for op_s in operands[1:]
+                for r in _RE_REG_NAMES_ANY.findall(op_s)
+                if r in ssa_env
+            ))
+            if dst_tok.startswith("{") and dst_tok.endswith("}"):
+                dst_regs = [x.strip() for x in dst_tok[1:-1].split(",") if x.strip()]
+            elif "|" in dst_tok:
+                dst_regs = [x.strip() for x in dst_tok.split("|") if x.strip()]
+            else:
+                dst_regs = [dst_tok]
+            for dreg in dst_regs:
+                if not dreg.startswith("%"):
+                    continue
+                if dreg.startswith("%p") or base_op in ("testp", "isspacep"):
+                    ddt = NumType.I1
+                else:
+                    ddt = _ptx_type_to_numtype(mods, _reg_base_type(dreg, reg_types))
+                uid = fresh_id(f"unk_{base_op}")
+                add_node(NumNode(
+                    id=uid, op=NumOp.UNKNOWN, dtype=ddt, args=src_arg_ids,
+                    flags=flags, path_preds=cur_preds, block=cur_block,
+                    source_line=lineno, raw_inst=raw_line,
+                ))
+                ssa_env[dreg] = uid
             continue
 
     fn_meta: Tuple[Tuple[str, str], ...] = (

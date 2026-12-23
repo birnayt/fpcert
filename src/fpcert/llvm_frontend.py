@@ -85,8 +85,10 @@ def _parse_llvm_const(tok: str, expected_dt: NumType) -> Tuple[Optional[float], 
     if t in ("true", "false"):
         iv = 1 if t == "true" else 0
         return (float(iv), iv, True)
-    if t in ("undef", "poison", "null", "zeroinitializer"):
+    if t in ("null", "zeroinitializer"):
         return (0.0, 0, True)
+    if t in ("undef", "poison"):
+        return (None, None, False)
     if _RE_HEX_FP.match(t):
         bits = int(t, 16)
         fv = struct.unpack("<d", struct.pack("<Q", bits))[0]
@@ -133,6 +135,40 @@ def _parse_single_llvm_function(
     # CFG branch guards: label -> PathGuard coming from `br i1 %cond, label %T, label %F`
     block_guards: Dict[str, List[PathGuard]] = {}
 
+    # Pre-scan CFG incoming edge counts per label so PathGuards are ONLY attached to blocks
+    # with a single conditional-branch predecessor (prevents contradictory `c AND !c` at merges).
+    _RE_STRIP_META = re.compile(r",\s*![A-Za-z0-9_.]+.*$")
+    _RE_LLVM_TY = r"(?:<\s*\d+\s*x\s*[^>]+>|[^\s,\[]+)"
+    _RE_BR_COND = re.compile(
+        r"br\s+i1\s+(%[A-Za-z0-9_$.-]+|true|false)\s*,\s*label\s+%([A-Za-z0-9_$.-]+)\s*,\s*label\s+%([A-Za-z0-9_$.-]+)"
+    )
+    _RE_BR_UNCOND = re.compile(r"br\s+label\s+%([A-Za-z0-9_$.-]+)")
+    preds_count: Dict[str, int] = {}
+    for _, raw0 in body_lines:
+        ln0 = _RE_STRIP_META.sub("", raw0.split(";", 1)[0]).strip()
+        if not ln0:
+            continue
+        if ln0.startswith("br i1 "):
+            mb0 = _RE_BR_COND.match(ln0)
+            if mb0:
+                preds_count[mb0.group(2)] = preds_count.get(mb0.group(2), 0) + 1
+                preds_count[mb0.group(3)] = preds_count.get(mb0.group(3), 0) + 1
+        elif ln0.startswith("br label "):
+            mu0 = _RE_BR_UNCOND.match(ln0)
+            if mu0:
+                preds_count[mu0.group(1)] = preds_count.get(mu0.group(1), 0) + 1
+        elif ln0.startswith(("switch ", "indirectbr ", "invoke ")):
+            for tgt_lbl in re.findall(r"label\s+%([A-Za-z0-9_$.-]+)", ln0):
+                preds_count[tgt_lbl] = preds_count.get(tgt_lbl, 0) + 2
+
+    # Internal memory tracking (`alloca` slots and pointers written by `store` inside this function):
+    # - `alloca_ptrs`: stack pointers created by `alloca`
+    # - `written_ptrs`: all pointer SSA names written by `store` in this function (or derived from `alloca`)
+    # - `block_mem`: trivial same-block store-to-load forwarding map (cleared on every block boundary / call)
+    alloca_ptrs: set[str] = set()
+    written_ptrs: set[str] = set()
+    block_mem: Dict[str, str] = {}
+
     def fresh_id(prefix: str) -> str:
         nonlocal counter
         counter += 1
@@ -141,6 +177,16 @@ def _parse_single_llvm_function(
     def add_node(node: NumNode) -> str:
         nodes.append(node)
         return node.id
+
+    def _leading_type_and_rest(s: str) -> Tuple[NumType, str]:
+        s = s.strip()
+        mv = re.match(r"^(<\s*\d+\s*x\s*[^>]+>)\s*(.*)$", s)
+        if mv:
+            return _llvm_type_to_numtype(mv.group(1)), mv.group(2).strip()
+        parts = s.split(None, 1)
+        if not parts:
+            return NumType.F32, ""
+        return _llvm_type_to_numtype(parts[0]), (parts[1].strip() if len(parts) > 1 else "")
 
     # Register function parameters
     if params_str.strip():
@@ -151,12 +197,13 @@ def _parse_single_llvm_function(
             # Parameter name is last `%...` token, or positional `%0`, `%1`, ...
             pm = re.search(r"(%[A-Za-z0-9_$.-]+)\s*$", ps)
             pname = pm.group(1) if pm else f"%{idx}"
-            ptype = _llvm_type_to_numtype(ps.split()[0] if ps.split() else "float")
-            # Handle `float noundef %x` or `double %x`
-            for cand in ps.split():
-                if cand in ("float", "double", "half", "bfloat", "i64", "i32", "i16", "i8", "i1", "ptr"):
-                    ptype = _llvm_type_to_numtype(cand)
-                    break
+            ptype, _ = _leading_type_and_rest(ps)
+            # Handle `float noundef %x` or `double %x` or `<4 x float> %x`
+            if not ps.startswith("<"):
+                for cand in ps.split():
+                    if cand in ("float", "double", "half", "bfloat", "i64", "i32", "i16", "i8", "i1", "ptr"):
+                        ptype = _llvm_type_to_numtype(cand)
+                        break
             nid = fresh_id("arg")
             add_node(NumNode(
                 id=nid, op=NumOp.INPUT, dtype=ptype,
@@ -169,16 +216,23 @@ def _parse_single_llvm_function(
         t = tok.strip().rstrip(",")
         # Strip leading type token + optional LLVM parameter attributes (e.g. `float noundef %mul`)
         m_typed = re.match(
-            r"^(?:float|double|half|bfloat|i\d+|ptr|<[^>]+>)\s+"
+            r"^(<\s*\d+\s*x\s*[^>]+>|float|double|half|bfloat|i\d+|ptr)\s+"
             r"(?:(?:noundef|zeroext|signext|nonnull|nocapture|readonly|writeonly|readnone|returned|inreg|noalias|immarg)\s+)*"
             r"(.+)$",
             t,
         )
         if m_typed:
-            expected_dt = _llvm_type_to_numtype(t.split()[0])
-            t = m_typed.group(1).strip()
+            expected_dt = _llvm_type_to_numtype(m_typed.group(1))
+            t = m_typed.group(2).strip()
         if t in ssa_map:
             return ssa_map[t]
+        if t in ("undef", "poison"):
+            uid = fresh_id("unk")
+            add_node(NumNode(
+                id=uid, op=NumOp.UNKNOWN, dtype=expected_dt,
+                block=cur_block, source_line=lineno, raw_inst=f"llvm_{t}",
+            ))
+            return uid
         fv, iv, is_c = _parse_llvm_const(t, expected_dt)
         if is_c:
             cid = fresh_id("const")
@@ -188,17 +242,18 @@ def _parse_single_llvm_function(
                 source_line=lineno, raw_inst=t,
             ))
             return cid
-        nid = fresh_id("in")
+        # Fail-closed: unresolved SSA references NEVER become finite INPUTs!
+        uid = fresh_id("unk")
         add_node(NumNode(
-            id=nid, op=NumOp.INPUT, dtype=expected_dt,
-            block="entry", source_line=lineno, raw_inst=f"implicit({t})",
+            id=uid, op=NumOp.UNKNOWN, dtype=expected_dt,
+            block=cur_block, source_line=lineno, raw_inst=f"unresolved({t})",
         ))
-        ssa_map[t] = nid
-        inputs.append(nid)
-        return nid
+        ssa_map[t] = uid
+        return uid
 
     for lineno, raw in body_lines:
-        line = raw.split(";", 1)[0].strip()
+        # Strip comments and ALL trailing LLVM metadata (!dbg, !tbaa, !fpmath, !range, etc.) ONCE up-front!
+        line = _RE_STRIP_META.sub("", raw.split(";", 1)[0]).strip()
         if not line:
             continue
 
@@ -206,58 +261,116 @@ def _parse_single_llvm_function(
         ml = _RE_LABEL.match(line)
         if ml:
             cur_block = ml.group(1)
+            block_mem.clear()
             continue
 
         cur_preds = tuple(block_guards.get(cur_block, ()))
 
         # Conditional branch: `br i1 %cond, label %L_true, label %L_false`
         if line.startswith("br i1 "):
-            mb = re.match(
-                r"br\s+i1\s+(%[A-Za-z0-9_$.-]+)\s*,\s*label\s+%([A-Za-z0-9_$.-]+)\s*,\s*label\s+%([A-Za-z0-9_$.-]+)",
-                line,
-            )
+            mb = _RE_BR_COND.match(line)
             if mb:
                 cond_id = resolve(mb.group(1), NumType.I1, lineno)
                 t_lbl, f_lbl = mb.group(2), mb.group(3)
-                block_guards.setdefault(t_lbl, []).append(PathGuard(pred_id=cond_id, expected_truth=True))
-                block_guards.setdefault(f_lbl, []).append(PathGuard(pred_id=cond_id, expected_truth=False))
+                if t_lbl != f_lbl:
+                    if preds_count.get(t_lbl, 0) == 1:
+                        block_guards[t_lbl] = [PathGuard(pred_id=cond_id, expected_truth=True)]
+                    if preds_count.get(f_lbl, 0) == 1:
+                        block_guards[f_lbl] = [PathGuard(pred_id=cond_id, expected_truth=False)]
             continue
 
         # Return / store sinks
         if line.startswith("ret "):
             rest = line[4:].strip()
             if rest != "void":
-                dt = _llvm_type_to_numtype(rest.split()[0])
+                dt, _ = _leading_type_and_rest(rest)
                 val_id = resolve(rest, dt, lineno)
                 outputs.append(val_id)
             continue
 
         if line.startswith("store "):
-            # `store float %val, ptr %p`
+            # `store float %val, ptr %p[, align 4]`
             rest = re.sub(r"^store\s+(?:volatile\s+|atomic\s+)?", "", line)
-            first = rest.split(",", 1)[0].strip()
-            dt = _llvm_type_to_numtype(first.split()[0])
+            parts_st = rest.split(",", 1)
+            first = parts_st[0].strip()
+            dt, _ = _leading_type_and_rest(first)
             val_id = resolve(first, dt, lineno)
-            nid = fresh_id("store")
-            add_node(NumNode(
-                id=nid, op=NumOp.STORE, dtype=dt, args=(val_id,),
-                path_preds=cur_preds, block=cur_block, source_line=lineno, raw_inst=line,
-            ))
-            outputs.append(nid)
+            ptr_ssa: Optional[str] = None
+            if len(parts_st) > 1:
+                mptr = re.search(r"(?:ptr|[^,]+\*)\s+(%[A-Za-z0-9_$.-]+)", parts_st[1])
+                if mptr:
+                    ptr_ssa = mptr.group(1)
+            if ptr_ssa is not None:
+                written_ptrs.add(ptr_ssa)
+                block_mem[ptr_ssa] = val_id
+            else:
+                # Unknown pointer store may alias any local slot
+                block_mem.clear()
+            if ptr_ssa is None or ptr_ssa not in alloca_ptrs:
+                nid = fresh_id("store")
+                add_node(NumNode(
+                    id=nid, op=NumOp.STORE, dtype=dt, args=(val_id,),
+                    path_preds=cur_preds, block=cur_block, source_line=lineno, raw_inst=line,
+                ))
+                outputs.append(nid)
             continue
 
         ma = _RE_ASSIGN.match(line)
         if not ma:
             continue
-        dst, rhs = ma.group(1), ma.group(2).strip()
-        # Strip trailing metadata `!dbg ...`, `!tbaa ...`, `, align ...`
-        rhs_clean = re.sub(r",\s*![A-Za-z0-9_.]+.*$", "", rhs).strip()
+        dst, rhs_clean = ma.group(1), ma.group(2).strip()
         flags = _parse_llvm_flags(rhs_clean, denorms_disabled)
 
-        # `load <type>, ptr %p`
+        # `alloca <type> ...` -> internal stack slot
+        if rhs_clean.startswith("alloca "):
+            alloca_ptrs.add(dst)
+            written_ptrs.add(dst)
+            nid = fresh_id("alloca")
+            add_node(NumNode(
+                id=nid, op=NumOp.INPUT, dtype=NumType.PTR,
+                path_preds=cur_preds, block=cur_block, source_line=lineno, raw_inst=line,
+            ))
+            ssa_map[dst] = nid
+            continue
+
+        # `getelementptr ...` -> propagate local/alloca taint to derived pointers
+        if rhs_clean.startswith("getelementptr "):
+            gep_refs = re.findall(r"%[A-Za-z0-9_$.-]+", rhs_clean)
+            if any(r in alloca_ptrs or r in written_ptrs for r in gep_refs):
+                written_ptrs.add(dst)
+                if any(r in alloca_ptrs for r in gep_refs):
+                    alloca_ptrs.add(dst)
+            nid = fresh_id("gep")
+            add_node(NumNode(
+                id=nid, op=NumOp.UNKNOWN, dtype=NumType.PTR,
+                path_preds=cur_preds, block=cur_block, source_line=lineno, raw_inst=line,
+            ))
+            ssa_map[dst] = nid
+            continue
+
+        # `load <type>, ptr %p[, align 4]`
         if rhs_clean.startswith("load "):
             rest = re.sub(r"^load\s+(?:volatile\s+|atomic\s+)?", "", rhs_clean)
-            dt = _llvm_type_to_numtype(rest.split(",", 1)[0])
+            parts_ld = rest.split(",", 1)
+            dt = _llvm_type_to_numtype(parts_ld[0])
+            ptr_ssa = None
+            if len(parts_ld) > 1:
+                mptr = re.search(r"(?:ptr|[^,]+\*)\s+(%[A-Za-z0-9_$.-]+)", parts_ld[1])
+                if mptr:
+                    ptr_ssa = mptr.group(1)
+            if ptr_ssa is not None and ptr_ssa in block_mem:
+                # Exact intra-block store-to-load forwarding (e.g. `clang -O0` stack slots)
+                ssa_map[dst] = block_mem[ptr_ssa]
+                continue
+            if ptr_ssa is not None and (ptr_ssa in alloca_ptrs or ptr_ssa in written_ptrs):
+                # Cross-block / aliased load from internally written memory: fail closed (UNKNOWN)!
+                nid = fresh_id("unk_mem")
+                add_node(NumNode(
+                    id=nid, op=NumOp.UNKNOWN, dtype=dt, flags=flags,
+                    path_preds=cur_preds, block=cur_block, source_line=lineno, raw_inst=line,
+                ))
+                ssa_map[dst] = nid
+                continue
             nid = fresh_id("load")
             add_node(NumNode(
                 id=nid, op=NumOp.LOAD, dtype=dt, flags=flags,
@@ -272,7 +385,7 @@ def _parse_single_llvm_function(
             is_fp = rhs_clean.startswith("fcmp ")
             mc = re.match(
                 r"(?:f|i)cmp\s+(?:(?:fast|nnan|ninf|nsz|arcp|contract|afn|reassoc)\s+)*"
-                r"([a-z]+)\s+([^\s]+)\s+([^,]+),\s*(.+)$",
+                rf"([a-z]+)\s+({_RE_LLVM_TY})\s+([^,]+),\s*(.+)$",
                 rhs_clean,
             )
             if mc:
@@ -322,18 +435,18 @@ def _parse_single_llvm_function(
                     source_line=lineno, raw_inst=line, meta=(("cmp_pred", pred),),
                 ))
                 ssa_map[dst] = nid
-            continue
+                continue
 
-        # `select [flags] i1 %c, <ty> %a, <ty> %b`
+        # `select [flags] i1|<N x i1> %c, <ty> %a, <ty> %b`
         if rhs_clean.startswith("select "):
             ms = re.match(
                 r"select\s+(?:(?:fast|nnan|ninf|nsz|arcp|contract|afn|reassoc)\s+)*"
-                r"i1\s+([^,]+),\s*([^,]+),\s*(.+)$",
+                r"(?:i1|<\s*\d+\s*x\s*i1\s*>)\s+([^,]+),\s*([^,]+),\s*(.+)$",
                 rhs_clean,
             )
             if ms:
                 c_tok, t_tok, f_tok = ms.group(1), ms.group(2), ms.group(3)
-                dt = _llvm_type_to_numtype(t_tok.split()[0])
+                dt, _ = _leading_type_and_rest(t_tok)
                 c_id = resolve(c_tok, NumType.I1, lineno)
                 t_id = resolve(t_tok, dt, lineno)
                 f_id = resolve(f_tok, dt, lineno)
@@ -344,11 +457,11 @@ def _parse_single_llvm_function(
                     source_line=lineno, raw_inst=line,
                 ))
                 ssa_map[dst] = nid
-            continue
+                continue
 
         # `phi <type> [ %v1, %bb1 ], [ %v2, %bb2 ]`
         if rhs_clean.startswith("phi "):
-            mp = re.match(r"phi\s+(?:(?:fast|nnan|ninf|nsz|arcp|contract|afn|reassoc)\s+)*([^\s\[]+)\s+(.*)$", rhs_clean)
+            mp = re.match(rf"phi\s+(?:(?:fast|nnan|ninf|nsz|arcp|contract|afn|reassoc)\s+)*({_RE_LLVM_TY})\s+(.*)$", rhs_clean)
             if mp:
                 dt = _llvm_type_to_numtype(mp.group(1))
                 pairs = re.findall(r"\[\s*([^,]+)\s*,\s*%([A-Za-z0-9_$.-]+)\s*\]", mp.group(2))
@@ -361,17 +474,19 @@ def _parse_single_llvm_function(
                         source_line=lineno, raw_inst=line,
                     ))
                     ssa_map[dst] = nid
-            continue
+                    continue
 
         # `call` / `tail call` (intrinsics, libm, AMDGCN, Apple Metal `@air.*`)
         if rhs_clean.startswith(("call ", "tail call ", "musttail call ")):
+            block_mem.clear()
             mcall = re.search(r"@(?:\"([^\"]+)\"|([A-Za-z0-9_$.]+))\s*\(([^)]*)\)", rhs_clean)
             if mcall:
                 callee = (mcall.group(1) or mcall.group(2)).lower()
                 args_raw = mcall.group(3)
                 # Return type is between `call [flags]` and `@callee`
-                pre_at = rhs_clean.split("@", 1)[0]
-                dt = _llvm_type_to_numtype(pre_at.split()[-1] if pre_at.split() else "float")
+                pre_at = rhs_clean.split("@", 1)[0].strip()
+                mv_ret = re.search(r"(<\s*\d+\s*x\s*[^>]+>)\s*$", pre_at)
+                dt = _llvm_type_to_numtype(mv_ret.group(1) if mv_ret else (pre_at.split()[-1] if pre_at.split() else "float"))
                 arg_list = [a.strip() for a in args_raw.split(",") if a.strip()]
                 arg_ids = tuple(resolve(a, dt, lineno) for a in arg_list)
 
@@ -443,11 +558,11 @@ def _parse_single_llvm_function(
                     source_line=lineno, raw_inst=line, meta=tuple(meta_items),
                 ))
                 ssa_map[dst] = nid
-            continue
+                continue
 
         # Unary `fneg`
         if rhs_clean.startswith("fneg "):
-            mf = re.match(r"fneg\s+(?:(?:fast|nnan|ninf|nsz|arcp|contract|afn|reassoc)\s+)*([^\s]+)\s+(.+)$", rhs_clean)
+            mf = re.match(rf"fneg\s+(?:(?:fast|nnan|ninf|nsz|arcp|contract|afn|reassoc)\s+)*({_RE_LLVM_TY})\s+(.+)$", rhs_clean)
             if mf:
                 dt = _llvm_type_to_numtype(mf.group(1))
                 a_id = resolve(mf.group(2), dt, lineno)
@@ -458,11 +573,11 @@ def _parse_single_llvm_function(
                     source_line=lineno, raw_inst=line,
                 ))
                 ssa_map[dst] = nid
-            continue
+                continue
 
         # Casts: `fpext`, `fptrunc`, `sitofp`, `uitofp`, `fptosi`, `fptoui`, `sext`, `zext`, `trunc`, `bitcast`
         mcast = re.match(
-            r"(fpext|fptrunc|sitofp|uitofp|fptosi|fptoui|sext|zext|trunc|bitcast)\s+([^\s]+)\s+(.+?)\s+to\s+([^\s,]+)",
+            rf"(fpext|fptrunc|sitofp|uitofp|fptosi|fptoui|sext|zext|trunc|bitcast)\s+({_RE_LLVM_TY})\s+(.+?)\s+to\s+({_RE_LLVM_TY})",
             rhs_clean,
         )
         if mcast:
@@ -501,7 +616,7 @@ def _parse_single_llvm_function(
         mbin = re.match(
             r"(fadd|fsub|fmul|fdiv|add|sub|mul|sdiv|udiv|shl|lshr|ashr|and|or|xor)\s+"
             r"(?:(?:fast|nnan|ninf|nsz|arcp|contract|afn|reassoc|nsw|nuw|exact)\s+)*"
-            r"([^\s]+)\s+([^,]+),\s*(.+)$",
+            rf"({_RE_LLVM_TY})\s+([^,]+),\s*(.+)$",
             rhs_clean,
         )
         if mbin:
@@ -532,6 +647,25 @@ def _parse_single_llvm_function(
             ))
             ssa_map[dst] = nid
             continue
+
+        # Fail-closed fallback: any unhandled assignment (e.g. `frem`, `extractelement`, `shufflevector`)
+        # MUST bind `dst` to NumOp.UNKNOWN so downstream uses never become finite INPUTs!
+        toks_unk = rhs_clean.split()
+        unk_dt = NumType.F32
+        mv_unk = re.search(r"<\s*\d+\s*x\s*[^>]+>", rhs_clean)
+        if mv_unk:
+            unk_dt = _llvm_type_to_numtype(mv_unk.group(0))
+        elif len(toks_unk) >= 2:
+            for cand_t in toks_unk[1:5]:
+                if cand_t in ("float", "double", "half", "bfloat", "i64", "i32", "i16", "i8", "i1", "ptr"):
+                    unk_dt = _llvm_type_to_numtype(cand_t)
+                    break
+        nid = fresh_id("unk")
+        add_node(NumNode(
+            id=nid, op=NumOp.UNKNOWN, dtype=unk_dt, flags=flags,
+            path_preds=cur_preds, block=cur_block, source_line=lineno, raw_inst=line,
+        ))
+        ssa_map[dst] = nid
 
     return NumFunction(
         name=name,
