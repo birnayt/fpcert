@@ -1181,6 +1181,17 @@ def _eval_node(
             sp = SpecFlags.FIN | SpecFlags.POS_ZERO
             if a.may_be_nan or a.may_be_neg:
                 sp |= SpecFlags.NAN
+                if a.may_be_neg:
+                    hazards.append(HazardFinding(
+                        hazard_kind="UNEXPECTED_NAN",
+                        severity_hint="P0_FINITE_NORMAL_INPUT",
+                        node_id=node.id,
+                        function_name=fn.name,
+                        source_line=node.source_line,
+                        raw_inst=node.raw_inst,
+                        summary=f"Unguarded {op.value} may receive negative input -> NaN.",
+                        details={"arg_id": node.args[0]},
+                    ))
             if a.may_be_zero:
                 sp |= SpecFlags.NEG_INF
             lo = 0.0 if a.lo >= 1.0 else -math.inf
@@ -1198,6 +1209,17 @@ def _eval_node(
         sp = SpecFlags.POS_ZERO | SpecFlags.POS_FIN | SpecFlags.POS_SUB
         if a.may_be_nan or a.lo < -1.0:
             sp |= SpecFlags.NAN
+            if a.lo < -1.0:
+                hazards.append(HazardFinding(
+                    hazard_kind="UNEXPECTED_NAN",
+                    severity_hint="P0_FINITE_NORMAL_INPUT",
+                    node_id=node.id,
+                    function_name=fn.name,
+                    source_line=node.source_line,
+                    raw_inst=node.raw_inst,
+                    summary="Unguarded log1p may receive input < -1.0 -> NaN.",
+                    details={"arg_id": node.args[0]},
+                ))
         return AbsVal(dtype=node.dtype, specs=sp, lo=0.0 if a.lo >= 0.0 else -math.inf, hi=math.inf)
 
     if op in (NumOp.SQRT, NumOp.RSQRT):
@@ -1205,6 +1227,17 @@ def _eval_node(
         sp = SpecFlags.POS_ZERO | SpecFlags.POS_SUB | SpecFlags.POS_FIN
         if a.may_be_nan or a.may_be_neg:
             sp |= SpecFlags.NAN
+            if a.may_be_neg:
+                hazards.append(HazardFinding(
+                    hazard_kind="UNEXPECTED_NAN",
+                    severity_hint="P0_FINITE_NORMAL_INPUT",
+                    node_id=node.id,
+                    function_name=fn.name,
+                    source_line=node.source_line,
+                    raw_inst=node.raw_inst,
+                    summary=f"Unguarded {op.value} may receive negative input -> NaN.",
+                    details={"arg_id": node.args[0]},
+                ))
         if op == NumOp.RSQRT:
             a_ftz = _apply_ftz(a, ftz)
             if a_ftz.may_be_zero:
