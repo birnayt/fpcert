@@ -1,0 +1,56 @@
+module {
+  tt.func public @_hash_topk_triton_kernel(%arg0: !tt.ptr<f32> {tt.divisibility = 16 : i32}, %arg1: !tt.ptr<i64> {tt.divisibility = 16 : i32}, %arg2: !tt.ptr<i32> {tt.divisibility = 16 : i32}, %arg3: !tt.ptr<f32> {tt.divisibility = 16 : i32}, %arg4: !tt.ptr<i32> {tt.divisibility = 16 : i32}, %arg5: f32) attributes {noinline = false} {
+    %cst = arith.constant dense<1.000000e+00> : tensor<8xf32>
+    %cst_0 = arith.constant 1.000000e+00 : f32
+    %cst_1 = arith.constant dense<0.000000e+00> : tensor<8xf32>
+    %cst_2 = arith.constant dense<0> : tensor<8xi32>
+    %c8_i64 = arith.constant 8 : i64
+    %cst_3 = arith.constant dense<8> : tensor<8xi32>
+    %c8_i32 = arith.constant 8 : i32
+    %0 = tt.get_program_id x : i32
+    %1 = tt.addptr %arg1, %0 : !tt.ptr<i64>, i32
+    %2 = tt.load %1 : !tt.ptr<i64>
+    %3 = tt.make_range {end = 8 : i32, start = 0 : i32} : tensor<8xi32>
+    %4 = arith.cmpi slt, %3, %cst_3 : tensor<8xi32>
+    %5 = arith.cmpi sge, %3, %cst_3 : tensor<8xi32>
+    %6 = arith.muli %2, %c8_i64 : i64
+    %7 = tt.addptr %arg2, %6 : !tt.ptr<i32>, i64
+    %8 = tt.splat %7 : !tt.ptr<i32> -> tensor<8x!tt.ptr<i32>>
+    %9 = tt.addptr %8, %3 : tensor<8x!tt.ptr<i32>>, tensor<8xi32>
+    %10 = tt.load %9, %4, %cst_2 : tensor<8x!tt.ptr<i32>>
+    %11 = arith.muli %0, %c8_i32 : i32
+    %12 = tt.addptr %arg0, %11 : !tt.ptr<f32>, i32
+    %13 = tt.splat %12 : !tt.ptr<f32> -> tensor<8x!tt.ptr<f32>>
+    %14 = tt.addptr %13, %10 : tensor<8x!tt.ptr<f32>>, tensor<8xi32>
+    %15 = tt.load %14, %4, %cst_1 : tensor<8x!tt.ptr<f32>>
+    %16 = arith.maxnumf %15, %cst_1 : tensor<8xf32>
+    %17 = math.absf %15 : tensor<8xf32>
+    %18 = arith.subf %cst_1, %17 : tensor<8xf32>
+    %19 = math.exp %18 : tensor<8xf32>
+    %20 = arith.addf %19, %cst : tensor<8xf32>
+    %21 = math.log %20 : tensor<8xf32>
+    %22 = arith.addf %16, %21 : tensor<8xf32>
+    %23 = math.sqrt %22 : tensor<8xf32>
+    %24 = arith.select %4, %23, %cst_1 : tensor<8xi1>, tensor<8xf32>
+    %25 = "tt.reduce"(%24) <{axis = 0 : i32}> ({
+    ^bb0(%arg6: f32, %arg7: f32):
+      %38 = arith.addf %arg6, %arg7 : f32
+      tt.reduce.return %38 : f32
+    }) : (tensor<8xf32>) -> f32
+    %26 = arith.divf %cst_0, %arg5 : f32
+    %27 = tt.splat %25 : f32 -> tensor<8xf32>
+    %28 = arith.divf %24, %27 : tensor<8xf32>
+    %29 = tt.splat %26 : f32 -> tensor<8xf32>
+    %30 = arith.select %5, %29, %28 : tensor<8xi1>, tensor<8xf32>
+    %31 = arith.select %5, %3, %10 : tensor<8xi1>, tensor<8xi32>
+    %32 = tt.splat %11 : i32 -> tensor<8xi32>
+    %33 = arith.addi %32, %3 : tensor<8xi32>
+    %34 = tt.splat %arg3 : !tt.ptr<f32> -> tensor<8x!tt.ptr<f32>>
+    %35 = tt.addptr %34, %33 : tensor<8x!tt.ptr<f32>>, tensor<8xi32>
+    tt.store %35, %30, %4 : tensor<8x!tt.ptr<f32>>
+    %36 = tt.splat %arg4 : !tt.ptr<i32> -> tensor<8x!tt.ptr<i32>>
+    %37 = tt.addptr %36, %33 : tensor<8x!tt.ptr<i32>>, tensor<8xi32>
+    tt.store %37, %31, %4 : tensor<8x!tt.ptr<i32>>
+    tt.return
+  }
+}
