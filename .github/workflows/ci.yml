@@ -47,7 +47,7 @@ jobs:
 
       - name: Install native Triton for CPU-only ARM64 compilation
         if: runner.arch == 'ARM64'
-        run: python -m pip install --only-binary=:all: triton==3.9.0
+        run: python -m pip install --only-binary=triton triton==3.9.0
 
       - name: Static lint check (undefined names and redefinitions)
         run: ruff check --select F821,F811,F822,F823,F841 src tests
