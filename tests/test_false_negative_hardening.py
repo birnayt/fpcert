@@ -243,6 +243,26 @@ module {
         fn_g = parse_triton_mlir(ttir_ghost).functions[0]
         self.assertEqual(verify_property_smt(fn_g, "NO_UNEXPECTED_NAN", timeout_ms=5000).status, "UNKNOWN")
 
+        # Real Triton 3.9 headers embed `loc("...":line:col)` inside the parameter list;
+        # every parameter after the first `loc(...)` must still register as NumOp.INPUT.
+        ttir_loc_params = """
+module {
+  tt.func public @loc_params(%arg0: !tt.ptr<f32> {tt.divisibility = 16 : i32} loc("/tmp/k.py":5:0), %arg1: !tt.ptr<f32> {tt.divisibility = 16 : i32} loc("/tmp/k.py":5:0)) {
+    %0 = tt.make_range {end = 8 : i32, start = 0 : i32} : tensor<8xi32>
+    %1 = tt.splat %arg0 : !tt.ptr<f32> -> tensor<8x!tt.ptr<f32>>
+    %2 = tt.addptr %1, %0 : tensor<8x!tt.ptr<f32>>, tensor<8xi32>
+    %3 = tt.load %2 : tensor<8x!tt.ptr<f32>>
+    %4 = tt.splat %arg1 : !tt.ptr<f32> -> tensor<8x!tt.ptr<f32>>
+    %5 = tt.addptr %4, %0 : tensor<8x!tt.ptr<f32>>, tensor<8xi32>
+    tt.store %5, %3 : tensor<8x!tt.ptr<f32>>
+    tt.return
+  }
+}
+"""
+        fn_loc = parse_triton_mlir(ttir_loc_params).functions[0]
+        self.assertFalse(any(n.op == NumOp.UNKNOWN for n in fn_loc.nodes))
+        self.assertEqual(verify_property_smt(fn_loc, "NO_CATASTROPHIC_CANCELLATION", timeout_ms=5000).status, "UNSAT")
+
     # ------------------------------------------------------------------
     # Class 1 (PTX): Unhandled op & unresolved register fail-closed
     # ------------------------------------------------------------------

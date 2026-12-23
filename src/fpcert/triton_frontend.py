@@ -204,6 +204,97 @@ def _detect_reduce_op(body_lines: Sequence[Tuple[int, str]], start_idx: int) -> 
     return found_op, start_idx
 
 
+def _extract_tt_func_params(header_line: str) -> List[str]:
+    """Extract top-level parameter declarations from a `tt.func` header, handling nested `loc(...)` and `{...}`."""
+    m = _RE_TT_FUNC.search(header_line)
+    start = m.end() if m else (header_line.find("(") + 1)
+    if start <= 0:
+        return []
+    depth_p = 1
+    depth_b = 0
+    depth_a = 0
+    in_str = False
+    escape = False
+    end = -1
+    for idx in range(start, len(header_line)):
+        ch = header_line[idx]
+        if in_str:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "(":
+            depth_p += 1
+        elif ch == ")":
+            depth_p -= 1
+            if depth_p == 0:
+                end = idx
+                break
+        elif ch == "{":
+            depth_b += 1
+        elif ch == "}":
+            depth_b = max(0, depth_b - 1)
+        elif ch == "<":
+            depth_a += 1
+        elif ch == ">":
+            depth_a = max(0, depth_a - 1)
+    if end < 0:
+        return []
+    inner = header_line[start:end]
+    params: List[str] = []
+    cur: List[str] = []
+    depth_p = depth_b = depth_a = 0
+    in_str = False
+    escape = False
+    for ch in inner:
+        if in_str:
+            cur.append(ch)
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+            cur.append(ch)
+        elif ch == "(":
+            depth_p += 1
+            cur.append(ch)
+        elif ch == ")":
+            depth_p = max(0, depth_p - 1)
+            cur.append(ch)
+        elif ch == "{":
+            depth_b += 1
+            cur.append(ch)
+        elif ch == "}":
+            depth_b = max(0, depth_b - 1)
+            cur.append(ch)
+        elif ch == "<":
+            depth_a += 1
+            cur.append(ch)
+        elif ch == ">":
+            depth_a = max(0, depth_a - 1)
+            cur.append(ch)
+        elif ch == "," and depth_p == 0 and depth_b == 0 and depth_a == 0:
+            s = "".join(cur).strip()
+            if s:
+                params.append(s)
+            cur = []
+        else:
+            cur.append(ch)
+    s = "".join(cur).strip()
+    if s:
+        params.append(s)
+    return params
+
+
 def _parse_single_ttir_function(
     name: str,
     header_line: str,
@@ -228,21 +319,20 @@ def _parse_single_ttir_function(
         nodes.append(node)
         return node.id
 
-    # Register function parameters as INPUT nodes
-    m_params = re.search(r"\(([^)]*)\)", header_line)
-    if m_params:
-        for param in m_params.group(1).split(","):
-            pm = re.search(r"(%[A-Za-z0-9_$.]+)\s*:\s*([^,{]+)", param)
-            if pm:
-                pname = pm.group(1)
-                ptype = _mlir_type_to_numtype(pm.group(2))
-                nid = fresh_id("arg")
-                add_node(NumNode(
-                    id=nid, op=NumOp.INPUT, dtype=ptype,
-                    block="entry", source_line=0, raw_inst=param.strip(),
-                ))
-                ssa_map[pname] = nid
-                inputs.append(nid)
+    # Register function parameters as INPUT nodes (balanced parens handle inline `loc(...)` attributes)
+    for param in _extract_tt_func_params(header_line):
+        clean_param = re.sub(r"\bloc\s*\([^)]*\)", "", param).strip()
+        pm = re.search(r"(%[A-Za-z0-9_$.]+)\s*:\s*([^,{]+)", clean_param)
+        if pm:
+            pname = pm.group(1)
+            ptype = _mlir_type_to_numtype(pm.group(2))
+            nid = fresh_id("arg")
+            add_node(NumNode(
+                id=nid, op=NumOp.INPUT, dtype=ptype,
+                block="entry", source_line=0, raw_inst=param.strip(),
+            ))
+            ssa_map[pname] = nid
+            inputs.append(nid)
 
     def resolve(ssa_name: str, default_dt: NumType, lineno: int) -> str:
         if ssa_name in ssa_map:
