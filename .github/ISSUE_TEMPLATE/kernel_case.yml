@@ -1,0 +1,47 @@
+name: Bug report or kernel IR case
+description: Report a bug, false positive, timeout, or interesting PTX / Triton / LLVM IR edge case
+labels: ["triage"]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Report type
+      options:
+        - False positive on a kernel IR
+        - Missed bug / false negative
+        - Solver timeout or crash
+        - Frontend parsing issue (PTX / Triton / LLVM IR)
+        - Other bug
+    validations:
+      required: true
+  - type: dropdown
+    id: ir_format
+    attributes:
+      label: IR format
+      options:
+        - PTX (.ptx)
+        - Triton MLIR (.ttir / .ttgir)
+        - LLVM IR (.ll / .air)
+        - Wheel / binary (scan-wheel)
+        - Not applicable
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command and output
+      description: Exact fpcert command and terminal output
+      placeholder: |
+        fpcert verify-ir --orig orig.ttir --patched patched.ttir --property NO_UNEXPECTED_NAN
+    validations:
+      required: true
+  - type: textarea
+    id: ir_snippet
+    attributes:
+      label: Minimal IR snippet or link to public repro
+      description: Please share a minimal self-contained snippet (no private or embargoed artifacts)
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: "Python 3.12, z3-solver 5.5.0, Linux x86-64 / macOS arm64"
