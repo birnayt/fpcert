@@ -51,6 +51,7 @@ These experiments use synthetic inputs and pinned source revisions. Each link in
 | [vLLM on RTX 5090](verification/quant/README.md) | With a synthetic BF16 outlier, 127 neighbors went from NaN to zero in explicit FP32 reconstruction. The outlier still reconstructed to `+inf`. This test ends before the next layer. |
 | [vLLM on H200](verification/vllm_bf16/README.md) | With induced extreme inputs and synthetic weights, the quantizer patch alone left 4,096 NaN logits on the affected token. Regrouping the GEMM2 scales yielded 4,096 zeros. Adding max-scaled RMSNorm recovered the downstream FP64 argmax. The DeepSeek-V3 bounds for expert 0 in layers 3 and 60 rule out this input under the audited assumptions. |
 | [TensorRT-LLM on B200](verification/fused/README.md) | In the fused RMSNorm + NVFP4 test, FP16 and BF16 preserved `-6`. The operator rejected FP32. Forcing a float converter in a modified build yielded negative zero. |
+| [Infer-climb softmax on RTX 4090](verification/infer_climb/README.md) | With a leading block of 8,192 `-inf` logits on `(4096, 393216)` FP32, the retained Triton kernel produced 1,610,612,736 NaNs. Guarding the shift eliminated all NaNs with 0 register delta, bitwise-identical finite outputs, and `+0.041%` median paired latency delta. |
 
 The SGLang replay bypasses default CUDA C++ dispatch. A [reviewer also reproduced the failure and checked the patch on eight H20 GPUs](https://github.com/sgl-project/sglang/pull/60334#pullrequestreview-6457076991). These are kernel experiments with no LLM loaded.
 
@@ -189,7 +190,7 @@ fpcert certify-ir: certified=True scope=Z3_IR_UNSAT_PLUS_LEAN4_STRUCTURAL_MODEL_
 | `fpcert certify-ir <file> --property P` | Stage B Z3 UNSAT -> Lean 4 structural model theorem emission -> `Lean.collectAxioms` audit -> `lean4export` -> `nanoda_bin` | `0` certified, `2` not certified/unsupported cone, `3` input/error |
 | `fpcert scan-wheel <artifact>` | Extract PTX from `.whl`, `.so`, `.cubin`, `.ptx`, or directory (requires `cuobjdump` for compiled binaries containing embedded PTX) and run Stage A + Stage B | `0` no P0 SAT reported, `2` P0 SAT found, `3` extraction/error |
 
-Only `--orig` and `--patched` are required for `verify-ir`. By default it checks five properties. Input bounds constrain the named nodes. Check the IDs in both parsed graphs before reusing them.
+Only `--orig` and `--patched` are required for `verify-ir`. By default `scan-ir` and `verify-ir` check five properties (`NO_UNEXPECTED_NAN`, `NO_ZERO_DIV_OR_RCP_INF`, `NO_SILENT_SATURATION_CORRUPTION`, `NO_SHIFT_UB`, `NO_CATASTROPHIC_CANCELLATION`). Pass `--prop NO_UNEXPECTED_INF` to enable the optional sixth property when `-inf` masks are not expected. Input bounds constrain the named nodes. Check the IDs in both parsed graphs before reusing them.
 
 `scan-wheel` requires extractable PTX. Compiled members require `cuobjdump`, SASS-only binaries provide no PTX and failed member extractions can be skipped. Check `kernels_extracted` and `stage_b_checked`. Stage B examines up to 30 suspects by default (`--smt-top`). Zero findings can mean zero coverage.
 
@@ -197,7 +198,7 @@ A core install (`pip install -e .`) supports `fpcert scan-ir --stage-a-only` wit
 
 ## Upstream pull requests
 
-All nine were open on 2026-12-23. The links distinguish reduced examples, reviewer observations and experiments reported in each PR. An approving review can apply to a specific revision while more reviews are required.
+All nine were open on 2026-12-24. The links distinguish reduced examples, reviewer observations and experiments reported in each PR. An approving review can apply to a specific revision while more reviews are required.
 
 | PR | Reported behavior | Evidence or example |
 |---|---|---|
@@ -207,7 +208,7 @@ All nine were open on 2026-12-23. The links distinguish reduced examples, review
 | [`uxlfoundation/oneDNN#6896`](https://github.com/uxlfoundation/oneDNN/pull/6896) | Negative-tail cancellation in x64 GELU | [Approving review on the current revision](https://github.com/uxlfoundation/oneDNN/pull/6896#pullrequestreview-6470532903) · [C model](examples/onednn_gelu_erf/) |
 | [`NVIDIA/TransformerEngine#4180`](https://github.com/NVIDIA/TransformerEngine/pull/4180) | Negative infinity minus negative infinity in LSE correction | [PTX and assembler logs](examples/transformer_engine_lse/) |
 | [`sgl-project/sglang#60620`](https://github.com/sgl-project/sglang/pull/60620) | FP16 overflow and NaN masking in block quantization | PR reproducer |
-| [`flashinfer-ai/flashinfer#11234`](https://github.com/flashinfer-ai/flashinfer/pull/11234) | Cancellation in Mamba-2 softplus | [Upstream notes](docs/upstream_lessons.md) |
+| [`flashinfer-ai/flashinfer#11234`](https://github.com/flashinfer-ai/flashinfer/pull/11234) | Cancellation in Mamba-2 softplus | [Independent RTX 3090 (SM86) replay](https://github.com/flashinfer-ai/flashinfer/pull/11234#issuecomment-8013360188) · [Upstream notes](docs/upstream_lessons.md) |
 | [`pytorch/FBGEMM#7088`](https://github.com/pytorch/FBGEMM/pull/7088) | FP32 product overflow with BF16 inputs in fused quantization | PR reproducer |
 | [`deepseek-ai/DeepGEMM#593`](https://github.com/deepseek-ai/DeepGEMM/pull/593) | Exponential underflow in `sqrt_softplus` | [Upstream notes](docs/upstream_lessons.md) |
 
@@ -249,10 +250,15 @@ CI runs the suite on Linux x86-64 and ARM64. Use Linux for the complete offline 
 python -m pip install -e ".[smt,dev]" uv
 pytest -v
 
+# Run the soundness audit gate (real pairs, adversarial controls, and differential fuzzing across LLVM/TTIR/PTX):
+python scripts/soundness_benchmark.py --fuzz-cases-per-backend 50 --seed 20260401
+
 # Require real Lean 4.34.1 + lean4export + nanoda_bin (fail instead of skipping if absent):
 cd lean && lake build microscaling kernel_proofs && cd ..
 FPCERT_REQUIRE_LEAN=1 pytest -v
 ```
+
+The [soundness workflow](https://github.com/birnayt/fpcert/actions/workflows/soundness.yml) runs the differential fuzzer and soundness gate on every push and on a weekly schedule, failing CI if any generated program produces a concrete NaN that Stage A or Stage B marks safe.
 
 ---
 
