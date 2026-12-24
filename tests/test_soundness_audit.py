@@ -30,7 +30,13 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from fpcert.abstract_interp import run_stage_a
-from fpcert.certificate_bundle import verify_orig_vs_patched_ir
+from fpcert.certificate_bundle import (
+    ALL_KNOWN_SAFETY_PROPERTIES,
+    ALL_SAFETY_PROPERTIES,
+    OPTIONAL_SAFETY_PROPERTIES,
+    verify_orig_vs_patched_ir,
+)
+from fpcert.cli import main as cli_main
 from fpcert.llvm_frontend import parse_llvm_ir, parse_llvm_ir_file
 from fpcert.numir import NumOp, NumType
 from fpcert.ptx_frontend import parse_ptx
@@ -585,6 +591,235 @@ entry:
             self.assertEqual(res.status, "SAT", f"Mutant {name} ({backend}) was NOT killed: got {res.status} ({res.details})")
             killed_sat += 1
         self.assertEqual(killed_sat, len(mutants))
+
+
+class TestSoundnessHardeningFollowup(unittest.TestCase):
+    """Regressions for Stage A narrowing float cast overflow, @llvm.fmuladd, and NO_UNEXPECTED_INF."""
+
+    def test_stage_a_narrowing_float_cast_overflow_across_all_three_backends(self):
+        ttir_trunc = """
+module {
+  tt.func public @narrow_f16(%in: !tt.ptr<f32>, %out: !tt.ptr<f16>) {
+    %x = tt.load %in : !tt.ptr<f32>
+    %y = arith.truncf %x : f32 to f16
+    %z = arith.subf %y, %y : f16
+    tt.store %out, %z : !tt.ptr<f16>
+    tt.return
+  }
+}
+"""
+        ptx_f16_f32 = """
+.version 8.7
+.target sm_89
+.address_size 64
+.visible .entry narrow_f16(.param .u64 p0, .param .u64 p1) {
+  .reg .b64 %rd<3>;
+  .reg .f32 %f<4>;
+  .reg .b16 %h<2>;
+  ld.param.u64 %rd1, [p0];
+  ld.param.u64 %rd2, [p1];
+  ld.global.f32 %f1, [%rd1];
+  cvt.rn.f16.f32 %h1, %f1;
+  cvt.f32.f16 %f2, %h1;
+  sub.rn.f32 %f3, %f2, %f2;
+  st.global.f32 [%rd2], %f3;
+  ret;
+}
+"""
+        ptx_f32_f64 = """
+.version 8.7
+.target sm_89
+.address_size 64
+.visible .entry narrow_f32(.param .u64 p0, .param .u64 p1) {
+  .reg .b64 %rd<3>;
+  .reg .f64 %fd<2>;
+  .reg .f32 %f<3>;
+  ld.param.u64 %rd1, [p0];
+  ld.param.u64 %rd2, [p1];
+  ld.global.f64 %fd1, [%rd1];
+  cvt.rn.f32.f64 %f1, %fd1;
+  sub.rn.f32 %f2, %f1, %f1;
+  st.global.f32 [%rd2], %f2;
+  ret;
+}
+"""
+        ll_fptrunc = """
+define float @narrow_f32(double %x) {
+entry:
+  %y = fptrunc double %x to float
+  %z = fsub float %y, %y
+  ret float %z
+}
+"""
+        cases = [
+            ("ttir_arith_truncf_f32_to_f16", parse_triton_mlir(ttir_trunc).functions[0]),
+            ("ptx_cvt_rn_f16_f32", parse_ptx(ptx_f16_f32).functions[0]),
+            ("ptx_cvt_rn_f32_f64", parse_ptx(ptx_f32_f64).functions[0]),
+            ("llvm_fptrunc_f64_to_f32", parse_llvm_ir(ll_fptrunc).functions[0]),
+        ]
+        for label, fn in cases:
+            sa = run_stage_a(fn)
+            self.assertEqual(sa.status, "SUSPECT_CONES_FOUND", f"{label} missed in Stage A: {sa.to_dict()}")
+            res = verify_property_smt(fn, "NO_UNEXPECTED_NAN", timeout_ms=5000)
+            self.assertEqual(res.status, "SAT", f"{label} expected SAT, got {res.status}")
+            self.assertTrue(math.isnan(float(res.observed_output)), f"{label} expected NaN witness, got {res.observed_output}")
+
+        # Positive control: bounded double input that fits inside F32 does NOT overflow on fptrunc.
+        fn_bounded = parse_llvm_ir(ll_fptrunc).functions[0]
+        sa_ok = run_stage_a(fn_bounded, input_bounds={"arg_1": (-1000.0, 1000.0)})
+        self.assertEqual(sa_ok.status, "SAFE_STAGE_A")
+        res_ok = verify_property_smt(fn_bounded, "NO_UNEXPECTED_NAN", input_bounds={"arg_1": (-1000.0, 1000.0)}, timeout_ms=5000)
+        self.assertEqual(res_ok.status, "UNSAT")
+
+        # Saturating PTX float cast (cvt.rn.sat.f32.f64 -> [0, 1]) must NOT propagate Inf in Stage A.
+        ptx_sat_cast = """
+.version 8.7
+.target sm_89
+.address_size 64
+.visible .entry sat_narrow(.param .u64 p0, .param .u64 p1) {
+  .reg .b64 %rd<3>;
+  .reg .f64 %fd<2>;
+  .reg .f32 %f<3>;
+  ld.param.u64 %rd1, [p0];
+  ld.param.u64 %rd2, [p1];
+  ld.global.f64 %fd1, [%rd1];
+  cvt.rn.sat.f32.f64 %f1, %fd1;
+  sub.rn.f32 %f2, %f1, %f1;
+  st.global.f32 [%rd2], %f2;
+  ret;
+}
+"""
+        fn_sat = parse_ptx(ptx_sat_cast).functions[0]
+        sa_sat = run_stage_a(fn_sat)
+        self.assertEqual(sa_sat.status, "SAFE_STAGE_A")
+        res_sat = verify_property_smt(fn_sat, "NO_UNEXPECTED_NAN", timeout_ms=5000)
+        self.assertEqual(res_sat.status, "UNSAT")
+
+    def test_llvm_fmuladd_nondeterministic_vs_strict_fma(self):
+        ll_fmuladd = """
+declare float @llvm.fmuladd.f32(float, float, float)
+define float @probe_fmuladd(float %x) {
+entry:
+  %sq = fmul float %x, %x
+  %nsq = fneg float %sq
+  %res = call float @llvm.fmuladd.f32(float %x, float %x, float %nsq)
+  ret float %res
+}
+"""
+        ll_fma = """
+declare float @llvm.fma.f32(float, float, float)
+define float @probe_fma(float %x) {
+entry:
+  %sq = fmul float %x, %x
+  %nsq = fneg float %sq
+  %res = call float @llvm.fma.f32(float %x, float %x, float %nsq)
+  ret float %res
+}
+"""
+        # @llvm.fmuladd may lower unfused -> (+inf) + (-inf) = NaN at x = 2^64.
+        fn_fmuladd = parse_llvm_ir(ll_fmuladd).functions[0]
+        sa_fmuladd = run_stage_a(fn_fmuladd)
+        self.assertEqual(sa_fmuladd.status, "SUSPECT_CONES_FOUND")
+        res_fmuladd_nan = verify_property_smt(fn_fmuladd, "NO_UNEXPECTED_NAN", timeout_ms=5000)
+        self.assertEqual(res_fmuladd_nan.status, "SAT")
+        self.assertTrue(math.isnan(float(res_fmuladd_nan.observed_output)))
+
+        # @llvm.fma guarantees fused evaluation -> exact x*x - inf = -inf, NEVER NaN, but violates NO_UNEXPECTED_INF!
+        fn_fma = parse_llvm_ir(ll_fma).functions[0]
+        res_fma_nan = verify_property_smt(fn_fma, "NO_UNEXPECTED_NAN", timeout_ms=5000)
+        self.assertEqual(res_fma_nan.status, "UNSAT")
+        res_fma_inf = verify_property_smt(fn_fma, "NO_UNEXPECTED_INF", timeout_ms=5000)
+        self.assertEqual(res_fma_inf.status, "SAT")
+        self.assertTrue(math.isinf(float(res_fma_inf.observed_output)))
+
+        # Positive control: bounded @llvm.fmuladd is UNSAT under both NO_UNEXPECTED_NAN and NO_UNEXPECTED_INF.
+        ll_safe_fmuladd = """
+declare float @llvm.fmuladd.f32(float, float, float)
+define float @safe_fmuladd(float %x) {
+entry:
+  %res = call float @llvm.fmuladd.f32(float %x, float 5.000000e-01, float 1.000000e+00)
+  ret float %res
+}
+"""
+        fn_safe = parse_llvm_ir(ll_safe_fmuladd).functions[0]
+        bounds = {"arg_1": (-100.0, 100.0)}
+        self.assertEqual(verify_property_smt(fn_safe, "NO_UNEXPECTED_NAN", input_bounds=bounds, timeout_ms=5000).status, "UNSAT")
+        self.assertEqual(verify_property_smt(fn_safe, "NO_UNEXPECTED_INF", input_bounds=bounds, timeout_ms=5000).status, "UNSAT")
+
+    def test_optional_no_unexpected_inf_property_and_cli_prop_flag(self):
+        # NO_UNEXPECTED_INF is opt-in and excluded from default 5 properties.
+        self.assertNotIn("NO_UNEXPECTED_INF", ALL_SAFETY_PROPERTIES)
+        self.assertIn("NO_UNEXPECTED_INF", OPTIONAL_SAFETY_PROPERTIES)
+        self.assertIn("NO_UNEXPECTED_INF", ALL_KNOWN_SAFETY_PROPERTIES)
+
+        overflow_ptx = """
+.version 8.7
+.target sm_89
+.address_size 64
+.visible .entry overflow(
+  .param .u64 overflow_param_0,
+  .param .u64 overflow_param_1
+) {
+  .reg .pred %p<2>;
+  .reg .b32 %r<6>;
+  .reg .b64 %rd<3>;
+  ld.param.b64 %rd1, [overflow_param_0];
+  ld.global.b32 { %r1 }, [ %rd1 + 0 ];
+  ld.param.b64 %rd2, [overflow_param_1];
+  mul.f32 %r3, %r1, %r1;
+  neg.f32 %r4, %r3;
+  fma.rn.f32 %r2, %r1, %r1, %r4;
+  mov.u32 %r5, %tid.x;
+  setp.eq.b32 %p1, %r5, 0;
+  @%p1 st.global.b32 [ %rd2 + 0 ], { %r2 };
+  ret;
+}
+"""
+        fn_ovf = parse_ptx(overflow_ptx).functions[0]
+        # Default NO_UNEXPECTED_NAN is UNSAT (fused FMA yields -inf, not NaN).
+        self.assertEqual(verify_property_smt(fn_ovf, "NO_UNEXPECTED_NAN", timeout_ms=5000).status, "UNSAT")
+        # Optional NO_UNEXPECTED_INF catches the -inf overflow!
+        res_inf = verify_property_smt(fn_ovf, "NO_UNEXPECTED_INF", timeout_ms=5000)
+        self.assertEqual(res_inf.status, "SAT")
+        self.assertTrue(math.isinf(float(res_inf.observed_output)))
+
+        # CLI `scan-ir --prop NO_UNEXPECTED_INF --json` must exit 2 and report SAT on overflow.ptx.
+        import json
+
+        with tempfile.TemporaryDirectory() as td:
+            ptx_path = Path(td) / "overflow.ptx"
+            out_json = Path(td) / "scan.json"
+            ptx_path.write_text(overflow_ptx, encoding="utf-8")
+            rc_default = cli_main(["scan-ir", str(ptx_path), "--json", "--output", str(out_json)])
+            self.assertEqual(rc_default, 0)
+            data_default = json.loads(out_json.read_text(encoding="utf-8"))
+            self.assertEqual(data_default["sat_findings_count"], 0)
+
+            rc_inf = cli_main([
+                "scan-ir", str(ptx_path), "--prop", "NO_UNEXPECTED_INF", "--json", "--output", str(out_json),
+            ])
+            self.assertEqual(rc_inf, 2)
+            data_inf = json.loads(out_json.read_text(encoding="utf-8"))
+            self.assertEqual(data_inf["sat_findings_count"], 1)
+            self.assertEqual(data_inf["findings"][0]["property_name"], "NO_UNEXPECTED_INF")
+            self.assertEqual(data_inf["findings"][0]["status"], "SAT")
+
+        # Positive control: bounded expression cannot produce +/-inf.
+        ll_finite = """
+define float @safe_norm(float %x) {
+entry:
+  %a = call float @llvm.fabs.f32(float %x)
+  %d = fadd float %a, 1.000000e+00
+  %q = fdiv float %x, %d
+  ret float %q
+}
+declare float @llvm.fabs.f32(float)
+"""
+        fn_fin = parse_llvm_ir(ll_finite).functions[0]
+        res_fin = verify_property_smt(
+            fn_fin, "NO_UNEXPECTED_INF", input_bounds={"arg_1": (-1e10, 1e10)}, timeout_ms=5000
+        )
+        self.assertEqual(res_fin.status, "UNSAT")
 
 
 if __name__ == "__main__":

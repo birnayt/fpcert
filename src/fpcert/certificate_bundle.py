@@ -41,6 +41,10 @@ ALL_SAFETY_PROPERTIES: Tuple[str, ...] = (
     "NO_SHIFT_UB",
     "NO_CATASTROPHIC_CANCELLATION",
 )
+OPTIONAL_SAFETY_PROPERTIES: Tuple[str, ...] = (
+    "NO_UNEXPECTED_INF",
+)
+ALL_KNOWN_SAFETY_PROPERTIES: Tuple[str, ...] = ALL_SAFETY_PROPERTIES + OPTIONAL_SAFETY_PROPERTIES
 
 
 def _require_smt():
@@ -199,6 +203,9 @@ def _replay_orig_witness_violates_patched(
     if property_name == "NO_UNEXPECTED_NAN":
         out_ids = list(patched_fn.outputs) if patched_fn.outputs else ([patched_fn.nodes[-1].id] if patched_fn.nodes else [])
         return any(isinstance(c_env.get(oid), float) and math.isnan(c_env.get(oid)) for oid in out_ids)
+    if property_name == "NO_UNEXPECTED_INF":
+        out_ids = list(patched_fn.outputs) if patched_fn.outputs else ([patched_fn.nodes[-1].id] if patched_fn.nodes else [])
+        return any(isinstance(c_env.get(oid), float) and math.isinf(c_env.get(oid)) for oid in out_ids)
     if property_name == "NO_SILENT_SATURATION_CORRUPTION":
         return any(e["kind"] == "SILENT_SATURATION_CORRUPTION" for e in c_events)
     if property_name == "NO_ZERO_DIV_OR_RCP_INF":

@@ -53,6 +53,9 @@ def _still_violates(
     if property_name == "NO_UNEXPECTED_NAN":
         ok = isinstance(obs, float) and math.isnan(obs)
         return ok, obs, None, None
+    if property_name == "NO_UNEXPECTED_INF":
+        ok = isinstance(obs, float) and math.isinf(obs)
+        return ok, obs, None, None
     if property_name == "NO_SILENT_SATURATION_CORRUPTION":
         ok = any(
             e["kind"] == "SILENT_SATURATION_CORRUPTION"

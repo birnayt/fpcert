@@ -2831,6 +2831,27 @@ def _build_goal_clauses(
                 if e_fp is not None:
                     goal_clauses.append((oid, z3.And(guard_exprs[oid], z3.fpIsNaN(e_fp))))
 
+    elif property_name == "NO_UNEXPECTED_INF":
+        for oid in out_ids:
+            e = zenv.get(oid)
+            nd = nmap.get(oid)
+            if e is None:
+                continue
+            if z3.is_fp(e):
+                goal_clauses.append((oid, z3.And(guard_exprs[oid], z3.fpIsInf(e))))
+            elif nd is not None and nd.dtype.is_float and z3.is_bv(e):
+                e_fp = None
+                if nd.dtype == NumType.F64 and e.size() == 64:
+                    e_fp = z3.fpBVToFP(e, z3.Float64())
+                elif nd.dtype == NumType.F32 and e.size() == 32:
+                    e_fp = z3.fpBVToFP(e, z3.Float32())
+                elif nd.dtype == NumType.F16 and e.size() == 16:
+                    e_fp = z3.fpBVToFP(e, z3.Float16())
+                elif nd.dtype == NumType.BF16 and e.size() == 16:
+                    e_fp = z3.fpBVToFP(z3.Concat(e, z3.BitVecVal(0, 16)), z3.Float32())
+                if e_fp is not None:
+                    goal_clauses.append((oid, z3.And(guard_exprs[oid], z3.fpIsInf(e_fp))))
+
     elif property_name == "NO_SILENT_SATURATION_CORRUPTION":
         for node in fn.nodes:
             if node.op == NumOp.SAT_CAST or node.flags.satfinite:
@@ -3257,7 +3278,7 @@ def _collect_property_target_groups(
     nmap = fn.node_map()
     groups: List[Tuple[str, List[str]]] = []
 
-    if property_name == "NO_UNEXPECTED_NAN":
+    if property_name in ("NO_UNEXPECTED_NAN", "NO_UNEXPECTED_INF"):
         for oid in out_ids:
             nd = nmap.get(oid)
             if nd is not None and nd.dtype.is_float:
@@ -3393,7 +3414,7 @@ def verify_property_smt(
     # pruning dead pointer/address arithmetic outside every target's cone.
     target_groups = _collect_property_target_groups(fn, property_name, orig_out_ids)
     # R2: For NO_UNEXPECTED_NAN enforce in code that EVERY float output is covered by a target group!
-    if property_name == "NO_UNEXPECTED_NAN":
+    if property_name in ("NO_UNEXPECTED_NAN", "NO_UNEXPECTED_INF"):
         nmap_pre = fn.node_map()
         covered_nans = {tid for tid, _ in target_groups}
         for oid in orig_out_ids:
@@ -3432,6 +3453,7 @@ def verify_property_smt(
             "NO_SILENT_SATURATION_CORRUPTION",
             "NO_SHIFT_UB",
             "NO_UNEXPECTED_NAN",
+            "NO_UNEXPECTED_INF",
             "NO_CATASTROPHIC_CANCELLATION",
         )
         and len(fn_work.nodes) > 90
@@ -3558,14 +3580,14 @@ def verify_property_smt(
 
     nmap_fn = fn.node_map()
     unmodeled_ids: Set[str] = set(enc_meta.get("unmodeled_node_ids") or ()) | (pre_unknown_ids - fn_node_ids)
-    if property_name == "NO_UNEXPECTED_NAN":
+    if property_name in ("NO_UNEXPECTED_NAN", "NO_UNEXPECTED_INF"):
         covered_goal_ids = {tid for (tid, _) in goal_clauses}
         for oid in out_ids:
             if _target_node_ids is not None and oid not in _target_node_ids:
                 continue
             nd = nmap_fn.get(oid)
             if nd is not None and nd.dtype.is_float and oid not in covered_goal_ids:
-                # Width-mismatched BV or narrow float without NaN check: fail closed unless FP4_E2M1 (no NaN encoding)
+                # Width-mismatched BV or narrow float without NaN/Inf check: fail closed unless FP4_E2M1 (no NaN/Inf encoding)
                 if nd.dtype != NumType.FP4_E2M1:
                     unmodeled_ids.add(oid)
 
@@ -3747,7 +3769,7 @@ def verify_property_smt(
                 continue
             obs_id = (
                 target_id
-                if (property_name in ("NO_UNEXPECTED_NAN", "NO_SILENT_SATURATION_CORRUPTION") or not out_ids)
+                if (property_name in ("NO_UNEXPECTED_NAN", "NO_UNEXPECTED_INF", "NO_SILENT_SATURATION_CORRUPTION") or not out_ids)
                 else out_ids[0]
             )
             obs = c_env.get(obs_id)
@@ -3755,6 +3777,8 @@ def verify_property_smt(
             mpfr_rel = None
             if property_name == "NO_UNEXPECTED_NAN":
                 confirmed = isinstance(obs, float) and math.isnan(obs)
+            elif property_name == "NO_UNEXPECTED_INF":
+                confirmed = isinstance(obs, float) and math.isinf(obs)
             elif property_name == "NO_SILENT_SATURATION_CORRUPTION":
                 confirmed = any(
                     e["kind"] == "SILENT_SATURATION_CORRUPTION" and e.get("node_id") == target_id
@@ -3809,7 +3833,7 @@ def verify_property_smt(
             "scope": scope_note,
             "allow_raw_bit_nan": allow_raw_bit_nan,
         }
-        if property_name in ("NO_CATASTROPHIC_CANCELLATION", "NO_UNEXPECTED_NAN", "NO_SILENT_SATURATION_CORRUPTION"):
+        if property_name in ("NO_CATASTROPHIC_CANCELLATION", "NO_UNEXPECTED_NAN", "NO_UNEXPECTED_INF", "NO_SILENT_SATURATION_CORRUPTION"):
             det["observed_output_node_id"] = obs_id
         if inferred_applied:
             det["inferred_finite_bit_loads"] = inferred_applied
@@ -4298,6 +4322,10 @@ ALL_SAFETY_PROPERTIES: Tuple[str, ...] = (
     "NO_SHIFT_UB",
     "NO_CATASTROPHIC_CANCELLATION",
 )
+OPTIONAL_SAFETY_PROPERTIES: Tuple[str, ...] = (
+    "NO_UNEXPECTED_INF",
+)
+ALL_KNOWN_SAFETY_PROPERTIES: Tuple[str, ...] = ALL_SAFETY_PROPERTIES + OPTIONAL_SAFETY_PROPERTIES
 
 
 def verify_function_all_properties(

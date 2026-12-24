@@ -190,6 +190,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_sir.add_argument("--kernel", default=None, help="Filter to a specific kernel/function name")
     p_sir.add_argument("--arch", default=None, help="Optional target architecture (e.g., sm_90a, sm_100a, gfx942)")
     p_sir.add_argument("--stage-a-only", action="store_true", help="Run Stage A abstract interpretation only (no z3)")
+    p_sir.add_argument(
+        "--property",
+        "--prop",
+        dest="property",
+        action="append",
+        default=[],
+        help="Specific safety property to check (repeatable; e.g. NO_UNEXPECTED_INF). Default: 5 core properties",
+    )
     p_sir.add_argument("--timeout-ms", type=int, default=15000, help="Per-property Z3 timeout in ms")
     p_sir.add_argument("--bound", action="append", default=[], help="Input bound `node_id=lo,hi` (repeatable)")
     p_sir.add_argument("--allow-neginf", action="append", default=[], help="Allow -inf mask on input `node_id`")
@@ -222,7 +230,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_vir.add_argument("--patched", required=True, help="Patched (post-patch) IR file")
     p_vir.add_argument("--orig-kernel", default=None, help="Target function name in original IR")
     p_vir.add_argument("--patched-kernel", default=None, help="Target function name in patched IR")
-    p_vir.add_argument("--property", default=None, help="Specific safety property (default: all 5)")
+    p_vir.add_argument("--property", "--prop", dest="property", default=None, help="Specific safety property (default: 5 core properties; optional: NO_UNEXPECTED_INF)")
     p_vir.add_argument("--bound", action="append", default=[], help="Input bound `node_id=lo,hi`")
     p_vir.add_argument("--allow-neginf", action="append", default=[], help="Allow -inf on input `node_id`")
     p_vir.add_argument(
@@ -250,8 +258,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_cir.add_argument("--kernel", default=None, help="Target kernel name in IR file")
     p_cir.add_argument(
         "--property",
+        "--prop",
+        dest="property",
         required=True,
-        help="Safety property to certify (e.g., NO_SILENT_SATURATION_CORRUPTION, NO_SHIFT_UB, NO_ZERO_DIV_OR_RCP_INF)",
+        help="Safety property to certify (e.g., NO_SILENT_SATURATION_CORRUPTION, NO_SHIFT_UB, NO_ZERO_DIV_OR_RCP_INF, NO_UNEXPECTED_INF)",
     )
     p_cir.add_argument("--bound", action="append", default=[], help="Input bound `node_id=lo,hi`")
     p_cir.add_argument("--allow-neginf", action="append", default=[], help="Allow -inf on input `node_id`")
@@ -290,14 +300,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     ir_sha256=mod.ir_sha256,
                     functions=(fn,),
                 )
-            res = scan_ir_module(
-                mod,
+            scan_kwargs: Dict[str, Any] = dict(
                 run_stage_b=not args.stage_a_only,
                 smt_timeout_ms=args.timeout_ms,
                 input_bounds=_parse_ir_bounds(args.bound),
                 allow_neginf_inputs=tuple(args.allow_neginf),
                 allow_raw_bit_nan=bool(args.allow_raw_bit_nan),
             )
+            if args.property:
+                scan_kwargs["properties"] = tuple(args.property)
+            res = scan_ir_module(mod, **scan_kwargs)
         except Exception as exc:
             print(f"scan-ir error: {exc}", file=sys.stderr)
             return 3

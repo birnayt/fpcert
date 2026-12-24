@@ -18,7 +18,9 @@ from .abstract_interp import (
     run_stage_a,
 )
 from .certificate_bundle import (
+    ALL_KNOWN_SAFETY_PROPERTIES,
     ALL_SAFETY_PROPERTIES,
+    OPTIONAL_SAFETY_PROPERTIES,
     build_certificate_bundle,
     parse_ir_file,
     scan_ir_module,
@@ -131,6 +133,8 @@ __all__ = [
     "parse_ptx_declared_registers",
     "parse_ptxas_v_output",
     "ALL_SAFETY_PROPERTIES",
+    "OPTIONAL_SAFETY_PROPERTIES",
+    "ALL_KNOWN_SAFETY_PROPERTIES",
     "parse_ir_file",
     "scan_ir_module",
     "verify_orig_vs_patched_ir",

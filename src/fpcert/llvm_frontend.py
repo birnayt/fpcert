@@ -202,7 +202,7 @@ def _classify_llvm_callee(callee: str) -> Tuple[NumOp, bool, bool, Optional[str]
         return (NumOp.SQRT, False, False, None)
     if "amdgcn.rcp" in c or "air.fast_rcp" in c or re.search(r"(?:^|[._])(?:__nv_|fast_)?rcp[fl]?(?:\.|$)", c):
         return (NumOp.RCP, False, False, None)
-    if re.search(r"(?:^|[._])(?:__nv_)?(?:fma|fmuladd)[fl]?(?:\.|$)", c):
+    if re.search(r"(?:^|[._])(?:__nv_)?fma[fl]?(?:\.|$)", c):
         return (NumOp.FMA, False, False, None)
     if re.search(r"(?:^|[._])(?:__nv_)?f?abs[fl]?(?:\.|$)", c):
         return (NumOp.ABS, False, False, None)
@@ -618,6 +618,37 @@ def _parse_single_llvm_function(
                 dt = _llvm_type_to_numtype(mv_ret.group(1) if mv_ret else (pre_at.split()[-1] if pre_at.split() else "float"))
                 arg_list = [a.strip() for a in args_raw.split(",") if a.strip()]
                 arg_ids = tuple(resolve(a, dt, lineno) for a in arg_list)
+
+                # Per LLVM LangRef, `@llvm.fmuladd(a, b, c)` may lower to EITHER fused `fma(a, b, c)`
+                # OR separate `fmul(a, b) + c` (unlike `@llvm.fma`, which guarantees fusion).
+                # Model this faithfully as a nondeterministic PHI over both legal lowerings!
+                if re.search(r"(?:^|[._])fmuladd(?:\.|$)", callee) and len(arg_ids) >= 3:
+                    fma_id = fresh_id("fmuladd_fused")
+                    add_node(NumNode(
+                        id=fma_id, op=NumOp.FMA, dtype=dt, args=arg_ids[:3],
+                        flags=flags, path_preds=cur_preds, block=cur_block,
+                        source_line=lineno, raw_inst=line, meta=(("callee", callee), ("lowering", "fused")),
+                    ))
+                    mul_id = fresh_id("fmuladd_mul")
+                    add_node(NumNode(
+                        id=mul_id, op=NumOp.MUL, dtype=dt, args=arg_ids[:2],
+                        flags=flags, path_preds=cur_preds, block=cur_block,
+                        source_line=lineno, raw_inst=line, meta=(("callee", callee), ("lowering", "unfused_mul")),
+                    ))
+                    add_id = fresh_id("fmuladd_add")
+                    add_node(NumNode(
+                        id=add_id, op=NumOp.ADD, dtype=dt, args=(mul_id, arg_ids[2]),
+                        flags=flags, path_preds=cur_preds, block=cur_block,
+                        source_line=lineno, raw_inst=line, meta=(("callee", callee), ("lowering", "unfused_add")),
+                    ))
+                    phi_id = fresh_id("fmuladd")
+                    add_node(NumNode(
+                        id=phi_id, op=NumOp.PHI, dtype=dt, args=(fma_id, add_id),
+                        flags=flags, path_preds=cur_preds, block=cur_block,
+                        source_line=lineno, raw_inst=line, meta=(("callee", callee),),
+                    ))
+                    ssa_map[dst] = phi_id
+                    continue
 
                 # Classify callee across LLVM, libm, AMDGCN, and Metal AIR using strict boundary matching.
                 cop, prop_nan, is_unsig, rnd_ovr = _classify_llvm_callee(callee)

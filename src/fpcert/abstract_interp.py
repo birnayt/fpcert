@@ -1345,13 +1345,38 @@ def _eval_node(
                 if sp & SpecFlags.NEG_SUB:
                     sp = (sp & ~SpecFlags.NEG_SUB) | SpecFlags.NEG_FIN
         mx = format_max_finite(target.value) if target.is_float else math.inf
+        is_unsat_ieee_float = (
+            op == NumOp.CAST
+            and not node.flags.satfinite
+            and target in (NumType.F16, NumType.BF16, NumType.F32, NumType.F64, NumType.FP8_E5M2)
+        )
+        out_lo = a.lo
+        out_hi = a.hi
+        overflowed_cast = False
+        if is_unsat_ieee_float and math.isfinite(mx):
+            if a.hi > mx:
+                sp |= SpecFlags.POS_INF
+                out_hi = math.inf
+                overflowed_cast = True
+            if a.lo < -mx:
+                sp |= SpecFlags.NEG_INF
+                out_lo = -math.inf
+                overflowed_cast = True
+        elif math.isfinite(mx):
+            out_lo = max(-mx, a.lo)
+            out_hi = min(mx, a.hi)
+        only_ovf_inf = (
+            (overflowed_cast and not a.may_be_inf)
+            or (a.may_be_inf and a.inf_from_finite_overflow)
+        )
         return AbsVal(
             dtype=target,
             specs=sp,
-            lo=max(-mx, a.lo) if math.isfinite(mx) else a.lo,
-            hi=min(mx, a.hi) if math.isfinite(mx) else a.hi,
+            lo=out_lo,
+            hi=out_hi,
             zero_sources=a.zero_sources,
             zero_only_from_narrow_underflow=zero_narrow,
+            inf_from_finite_overflow=only_ovf_inf,
         )
 
     if op in (NumOp.SHL, NumOp.LSHR, NumOp.ASHR):
