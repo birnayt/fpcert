@@ -393,7 +393,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "stage_b_checked": smt_checked,
                 "sat_findings_count": len(smt_findings),
                 "p0_findings_count": sum(
-                    1 for f in smt_findings if f["severity"] == "P0_FINITE_NORMAL_INPUT"
+                    1 for f in smt_findings if str(f["severity"]).startswith("P0_")
                 ),
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 3),
                 "findings": smt_findings,

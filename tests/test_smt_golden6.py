@@ -154,7 +154,7 @@ class TestV300Phase3SMTGolden6AndControls(unittest.TestCase):
         r_orig = verify_property_smt(fn_orig, "NO_UNEXPECTED_NAN", allow_neginf_inputs=("arg_1",))
         self.assertEqual(r_orig.status, "SAT")
         r_min = minimize_witness(fn_orig, r_orig, allow_neginf_inputs=("arg_1",))
-        self.assertEqual(r_min.severity, "P0_FINITE_NORMAL_INPUT")
+        self.assertEqual(r_min.severity, "P0_ALLOWED_NEGINF_MASK")
         self.assertEqual(r_min.witness_hex["arg_1"], "0xff800000")
 
         fn_pat = parse_llvm_ir(_METAL_AIR_STEEL_ATTN_PATCHED_LL).functions[0]

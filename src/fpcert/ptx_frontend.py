@@ -39,13 +39,37 @@ _RE_FLOAT_LIT = re.compile(r"^-?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$")
 _RE_REG_DECL = re.compile(r"^\s*\.reg\s+\.([a-z0-9]+)\s+%([A-Za-z0-9_$]+)<(\d+)>")
 _RE_REG_NAME = re.compile(r"^%[A-Za-z0-9_$.]+$")
 _PTX_SPECIAL_REG_RE = re.compile(
-    r"^%(?:tid|ntid|ctaid|nctaid|laneid|warpid|nwarpid|smid|nsmid|gridid|"
+    r"^%(?:tid|ntid|ctaid|nctaid|laneid|warpid|nwarpid|smid|nsmid|gridid|warpsize|"
     r"lanemask_(?:eq|le|lt|ge|gt)|clock|clock_hi|clock64|"
     r"globaltimer|globaltimer_lo|globaltimer_hi|"
     r"pm\d+(?:_64)?|envreg\d+|dynamic_smem_size|total_smem_size|aggr_smem_size|"
     r"clusterid|nclusterid|cluster_ctaid|cluster_nctaid|cluster_ctarank|cluster_nctarank|"
     r"is_explicit_cluster|current_graph_exec|reserved_smem_offset_\w+)(?:\.[xyzw])?$"
 )
+
+# CUDA / PTX architectural bounds for hardware special registers (unsigned integer domains).
+_PTX_SPECIAL_REG_RANGES: Dict[str, Tuple[int, int]] = {
+    "%ntid.x": (1, 1024),
+    "%ntid.y": (1, 1024),
+    "%ntid.z": (1, 64),
+    "%tid.x": (0, 1023),
+    "%tid.y": (0, 1023),
+    "%tid.z": (0, 63),
+    "%nctaid.x": (1, 2147483647),
+    "%nctaid.y": (1, 65535),
+    "%nctaid.z": (1, 65535),
+    "%ctaid.x": (0, 2147483646),
+    "%ctaid.y": (0, 65534),
+    "%ctaid.z": (0, 65534),
+    "%laneid": (0, 31),
+    "%warpsize": (32, 32),
+    "%nwarpid": (1, 32),
+    "%warpid": (0, 31),
+    "%nsmid": (1, 2147483647),
+    "%smid": (0, 2147483646),
+    "%cluster_nctarank": (1, 16),
+    "%cluster_ctarank": (0, 15),
+}
 
 
 def _strip_comments(text: str) -> List[Tuple[int, str]]:
@@ -460,9 +484,15 @@ def _parse_single_ptx_function(
                 in_dt = expected_dtype
         if _PTX_SPECIAL_REG_RE.match(t):
             iid = fresh_id(t.lstrip("%").replace(".", "_"))
+            sp_meta: List[Tuple[str, str]] = [("ptx_special_reg", t)]
+            if t in _PTX_SPECIAL_REG_RANGES:
+                rlo, rhi = _PTX_SPECIAL_REG_RANGES[t]
+                sp_meta.append(("range_lo", str(rlo)))
+                sp_meta.append(("range_hi", str(rhi)))
             add_node(NumNode(
                 id=iid, op=NumOp.INPUT, dtype=in_dt,
                 block="entry", source_line=lineno, raw_inst=f"input({t})",
+                meta=tuple(sp_meta),
             ))
             ssa_env[t] = iid
             inputs.append(iid)

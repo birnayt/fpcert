@@ -311,6 +311,7 @@ def scan_ir_module(
     """Run Stage A (fast abstract interp) + Stage B (Z3 + MPFR + minimizer) on all functions in a `NumModule`."""
     severity_rank = {
         "P0_FINITE_NORMAL_INPUT": 0,
+        "P0_ALLOWED_NEGINF_MASK": 0,
         "P1_EXTREME_FINITE_OR_SUBNORMAL": 1,
         "P2_CALLER_CONTRACT_VIOLATION": 2,
         "SAFE": 3,
@@ -366,7 +367,7 @@ def scan_ir_module(
         "allow_raw_bit_nan": allow_raw_bit_nan,
         "functions_scanned": len(mod.functions),
         "sat_findings_count": len(findings),
-        "p0_findings_count": sum(1 for f in findings if f["severity"] == "P0_FINITE_NORMAL_INPUT"),
+        "p0_findings_count": sum(1 for f in findings if str(f["severity"]).startswith("P0_")),
         "findings": findings,
         "functions": fn_reports,
     }

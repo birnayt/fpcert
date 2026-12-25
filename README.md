@@ -125,7 +125,7 @@ fpcert verify-ir \
 Output:
 ```text
 fpcert verify-ir: verdict=PATCH_VERIFIED_FIX
-  orig    [NO_UNEXPECTED_NAN]: SAT sev=P0_FINITE_NORMAL_INPUT witness={'ld_3': '0x0', 'ctaid_x_1': '0x00000000', 'ntid_x_1': '0x00000000', 'tid_x_1': '0x00000000', 'ld_4': '0xff800000', 'ld_5': '0xff800000'} obs=nan
+  orig    [NO_UNEXPECTED_NAN]: SAT sev=P0_ALLOWED_NEGINF_MASK witness={'ld_3': '0x1', 'ctaid_x_1': '0x0', 'ntid_x_1': '0x1', 'tid_x_1': '0x0', 'ld_4': '0xff800000', 'ld_5': '0xff800000'} obs=nan
   patched [NO_UNEXPECTED_NAN]: UNSAT sev=SAFE witness={} obs=None
   register_pressure: register_delta=2 ptxas_regs_delta=0 spill_stores_delta=0 risk=False
 ```

@@ -50,6 +50,15 @@ def _still_violates(
     c_env, c_events = eval_concrete_ieee(fn, candidate_inputs, phi_choices=phi_choices)
     obs = c_env.get(out_id)
 
+    # Preserve path-guard reachability of the target/observed output node during minimization
+    # (prevents relaxing e.g. kernel length N to 0 when `idx < N` guards the failing store).
+    chk_node = nmap.get(target_node_id or out_id) or nmap.get(out_id)
+    if chk_node is not None and chk_node.path_preds:
+        for pg in chk_node.path_preds:
+            gv = c_env.get(pg.pred_id)
+            if gv is not None and bool(gv) != pg.expected_truth:
+                return False, obs, None, None
+
     if property_name == "NO_UNEXPECTED_NAN":
         ok = isinstance(obs, float) and math.isnan(obs)
         return ok, obs, None, None
@@ -171,14 +180,42 @@ def minimize_witness(
     best_mref = result.mpfr_reference
     best_mrel = result.mpfr_rel_err
 
+    # Extract PTX special-register pairs so coordinate-wise minimization never violates
+    # architectural invariants like `%tid.x < %ntid.x` or `%ctaid.x < %nctaid.x`.
+    sp_reg_to_nid: Dict[str, str] = {}
+    for nid in best:
+        nd = nmap.get(nid)
+        if nd is not None:
+            sp_name = nd.meta_dict().get("ptx_special_reg")
+            if sp_name:
+                sp_reg_to_nid[sp_name] = nid
+    ptx_lt_pairs: List[Tuple[str, str]] = []
+    for idx_r, dim_r in (
+        ("%tid.x", "%ntid.x"), ("%tid.y", "%ntid.y"), ("%tid.z", "%ntid.z"),
+        ("%ctaid.x", "%nctaid.x"), ("%ctaid.y", "%nctaid.y"), ("%ctaid.z", "%nctaid.z"),
+        ("%warpid", "%nwarpid"), ("%smid", "%nsmid"), ("%cluster_ctarank", "%cluster_nctarank"),
+    ):
+        if idx_r in sp_reg_to_nid and dim_r in sp_reg_to_nid:
+            idx_id, dim_id = sp_reg_to_nid[idx_r], sp_reg_to_nid[dim_r]
+            if idx_id not in bounds and dim_id not in bounds:
+                ptx_lt_pairs.append((idx_id, dim_id))
+
     # Coordinate-wise greedy simplification preferring simpler canonical values
     for nid in list(best.keys()):
         dt = in_types[nid]
         cands = _CLEAN_INT_CANDIDATES if dt.is_int else _CLEAN_FLOAT_CANDIDATES
+        eff_bounds = bounds.get(nid)
+        if eff_bounds is None and dt.is_int and nid in nmap:
+            md_n = nmap[nid].meta_dict()
+            if "range_lo" in md_n and "range_hi" in md_n:
+                try:
+                    eff_bounds = (float(int(md_n["range_lo"])), float(int(md_n["range_hi"])))
+                except ValueError:
+                    eff_bounds = None
         for cand in cands:
             if not _in_bounds(
                 cand,
-                bounds.get(nid),
+                eff_bounds,
                 nid in neginf_set,
                 dtype=dt,
                 raw_bit_layout=inferred_constrained.get(nid),
@@ -186,6 +223,8 @@ def minimize_witness(
                 continue
             trial = dict(best)
             trial[nid] = cand
+            if any(int(trial[i_id]) >= int(trial[d_id]) for i_id, d_id in ptx_lt_pairs):
+                continue
             ok, obs, mref, mrel = _still_violates(
                 fn,
                 result.property_name,

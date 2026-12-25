@@ -2680,6 +2680,32 @@ def _encode_function_to_z3(
         else:
             zenv[node.id] = z3.FP(f"{prefix}{node.id}_unmodeled", sort)
 
+    # CUDA / PTX architectural relational invariants between paired hardware special registers
+    # (e.g. 0 <= %tid.x < %ntid.x, 0 <= %ctaid.x < %nctaid.x), unless overridden by explicit bounds.
+    if fn.backend == "ptx":
+        sp_nodes: Dict[str, Tuple[str, Any]] = {}
+        for nd in fn.nodes:
+            if nd.op == NumOp.INPUT:
+                sp_name = nd.meta_dict().get("ptx_special_reg")
+                if sp_name and nd.id in zenv and z3.is_bv(zenv[nd.id]):
+                    sp_nodes[sp_name] = (nd.id, zenv[nd.id])
+        for idx_reg, dim_reg in (
+            ("%tid.x", "%ntid.x"),
+            ("%tid.y", "%ntid.y"),
+            ("%tid.z", "%ntid.z"),
+            ("%ctaid.x", "%nctaid.x"),
+            ("%ctaid.y", "%nctaid.y"),
+            ("%ctaid.z", "%nctaid.z"),
+            ("%warpid", "%nwarpid"),
+            ("%smid", "%nsmid"),
+            ("%cluster_ctarank", "%cluster_nctarank"),
+        ):
+            if idx_reg in sp_nodes and dim_reg in sp_nodes:
+                idx_id, idx_e = sp_nodes[idx_reg]
+                dim_id, dim_e = sp_nodes[dim_reg]
+                if idx_id not in bounds and dim_id not in bounds and idx_e.size() == dim_e.size():
+                    solver.add(z3.ULT(idx_e, dim_e))
+
     enc_meta = {
         "phi_vars": phi_vars,
         "cross_lane_vars": cross_lane_vars,
@@ -2769,6 +2795,7 @@ def classify_witness_severity(
     neginf_set = set(allow_neginf_inputs)
     layouts = raw_bit_layouts or {}
     has_extreme_or_sub = False
+    has_allowed_neginf = False
     for nid, val in witness_inputs.items():
         dt = input_types.get(nid, NumType.F32)
         if dt.is_int:
@@ -2779,6 +2806,7 @@ def classify_witness_severity(
                         return "P2_CALLER_CONTRACT_VIOLATION"
                     if math.isinf(fv_lane):
                         if fv_lane < 0 and nid in neginf_set:
+                            has_allowed_neginf = True
                             continue
                         return "P2_CALLER_CONTRACT_VIOLATION"
                     if fv_lane != 0.0 and (abs(fv_lane) < 1e-6 or abs(fv_lane) > 1e6):
@@ -2792,12 +2820,17 @@ def classify_witness_severity(
             return "P2_CALLER_CONTRACT_VIOLATION"
         if math.isinf(fv):
             if fv < 0 and nid in neginf_set:
+                has_allowed_neginf = True
                 continue
             return "P2_CALLER_CONTRACT_VIOLATION"
         if fv != 0.0:
             if abs(fv) < 1e-6 or abs(fv) > 1e6:
                 has_extreme_or_sub = True
-    return "P1_EXTREME_FINITE_OR_SUBNORMAL" if has_extreme_or_sub else "P0_FINITE_NORMAL_INPUT"
+    if has_extreme_or_sub:
+        return "P1_EXTREME_FINITE_OR_SUBNORMAL"
+    if has_allowed_neginf:
+        return "P0_ALLOWED_NEGINF_MASK"
+    return "P0_FINITE_NORMAL_INPUT"
 
 
 def _build_goal_clauses(

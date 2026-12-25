@@ -1719,7 +1719,7 @@ class TestV320RescanPrecisionAndRegPressure(unittest.TestCase):
 
         r_o = verify_property_smt(fn_o, "NO_UNEXPECTED_NAN", allow_neginf_inputs=[ld_o], timeout_ms=5000)
         self.assertEqual(r_o.status, "SAT")
-        self.assertEqual(r_o.severity, "P0_FINITE_NORMAL_INPUT")
+        self.assertEqual(r_o.severity, "P0_ALLOWED_NEGINF_MASK")
         self.assertEqual(r_o.witness_hex.get(ld_o), "0xff800000")
 
         r_p = verify_property_smt(fn_p, "NO_UNEXPECTED_NAN", allow_neginf_inputs=[ld_p], timeout_ms=5000)

@@ -821,6 +821,45 @@ declare float @llvm.fabs.f32(float)
         )
         self.assertEqual(res_fin.status, "UNSAT")
 
+    def test_ptx_special_reg_invariants_path_guard_minimizer_and_neginf_severity(self):
+        from fpcert.ptx_frontend import parse_ptx_file
+        from fpcert.witness_minimizer import minimize_witness
+
+        # 1. %ntid.x >= 1 (blockDim.x is never 0 on CUDA hardware), so integer div by %ntid.x is UNSAT!
+        ptx_div_ntid = """
+.version 8.7
+.target sm_89
+.address_size 64
+.visible .entry div_by_blockdim(.param .u64 p0, .param .u64 p1) {
+  .reg .b64 %rd<3>;
+  .reg .u32 %r<4>;
+  ld.param.u64 %rd1, [p0];
+  ld.param.u64 %rd2, [p1];
+  ld.global.u32 %r1, [%rd1];
+  mov.u32 %r2, %ntid.x;
+  div.u32 %r3, %r1, %r2;
+  st.global.u32 [%rd2], %r3;
+  ret;
+}
+"""
+        fn_div = parse_ptx(ptx_div_ntid).functions[0]
+        self.assertEqual(run_stage_a(fn_div).status, "SAFE_STAGE_A")
+        self.assertEqual(verify_property_smt(fn_div, "NO_ZERO_DIV_OR_RCP_INF", timeout_ms=5000).status, "UNSAT")
+
+        # 2. TransformerEngine LSE example: minimized witness must keep hardware-valid
+        #    %ntid.x >= 1, %tid.x < %ntid.x, reachable guard ld_3 >= 1, and sev=P0_ALLOWED_NEGINF_MASK!
+        te_orig = parse_ptx_file(str(REPO_ROOT / "examples/transformer_engine_lse/orig.ptx")).functions[0]
+        r_raw = verify_property_smt(te_orig, "NO_UNEXPECTED_NAN", allow_neginf_inputs=("ld_4", "ld_5"), timeout_ms=10000)
+        self.assertEqual(r_raw.status, "SAT")
+        self.assertEqual(r_raw.severity, "P0_ALLOWED_NEGINF_MASK")
+        r_min = minimize_witness(te_orig, r_raw, allow_neginf_inputs=("ld_4", "ld_5"))
+        self.assertEqual(r_min.severity, "P0_ALLOWED_NEGINF_MASK")
+        w = r_min.witness_inputs
+        self.assertGreaterEqual(int(w["ntid_x_1"]), 1)
+        self.assertLess(int(w["tid_x_1"]), int(w["ntid_x_1"]))
+        idx_val = int(w["ctaid_x_1"]) * int(w["ntid_x_1"]) + int(w["tid_x_1"])
+        self.assertLess(idx_val, int(w["ld_3"]))
+
 
 if __name__ == "__main__":
     unittest.main()
